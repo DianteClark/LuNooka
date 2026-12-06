@@ -22,7 +22,6 @@ local app = {
   pending = nil,      -- { text, after } waiting on "save changes?"
 }
 
-local coming = require("app.pages.coming")
 local pages = {
   home = require("app.pages.home"),
   play = require("app.pages.play"),
@@ -30,10 +29,7 @@ local pages = {
   art = require("app.pages.art"),
   map = require("app.pages.map"),
   sound = require("app.pages.sound"),
-  share = coming({ id = "share", title = "Share", icon = "share",
-    blurb = "Get your game in front of people.",
-    points = { "Windows, Mac, Linux and web in one click", "Save a GIF of the last few seconds",
-      "Cartridges that others can open and remix" } }),
+  share = require("app.pages.share"),
 }
 app.pages = pages
 app.page_order = { "play", "code", "art", "map", "sound", "share" }
@@ -175,6 +171,16 @@ local function register_commands()
   add({ id = "file.folder", group = "File", label = "Show game folder", enabled = has_project, run = function()
     love.system.openURL("file://" .. app.project:disk_path())
   end })
+  add({ id = "share.love", group = "Share", label = "Make a play file (.love)", enabled = has_project,
+    run = function() pages.share.make_love(app) end })
+  add({ id = "share.cartridge", group = "Share", label = "Make a cartridge to remix", enabled = has_project,
+    run = function() pages.share.make_cartridge(app) end })
+  add({ id = "share.gif", group = "Share", label = "Make a GIF of the last few seconds", enabled = has_project,
+    run = function() pages.share.make_gif(app, 2) end })
+  add({ id = "share.picture", group = "Share", label = "Take a picture of the game", enabled = has_project,
+    run = function() pages.share.screenshot(app) end })
+  add({ id = "share.folder", group = "Share", label = "Show the shared files", enabled = has_project,
+    run = function() pages.share.show_folder(app) end })
   add({ id = "file.quit", group = "File", label = "Quit", keys = "ctrl+q", run = function() love.event.quit() end })
 
   add({ id = "edit.undo", group = "Edit", label = "Undo", keys = "ctrl+z",
@@ -339,7 +345,8 @@ local function menus()
   for _, t in ipairs(themes) do view[#view + 1] = t end
   return {
     { "File", { item("file.new"), item("file.home"), item("file.save"), { separator = true }, item("file.folder"),
-      item("file.close"), { separator = true }, item("file.quit") } },
+      item("file.close"), { separator = true }, item("share.love"), item("share.cartridge"), item("share.gif"),
+      item("share.folder"), { separator = true }, item("file.quit") } },
     { "Edit", { item("edit.undo"), item("edit.redo"), { separator = true }, item("edit.palette"), item("edit.settings") } },
     { "View", view },
     { "Code", { item("code.new"), { separator = true }, item("code.find"), item("code.search"), item("code.line"),
@@ -605,6 +612,7 @@ function app.update(dt)
   pages.art.update(dt, app)
   pages.map.update(dt, app)
   pages.sound.update(dt, app)
+  if app.project then pages.share.update(dt, app) end
   pages.play.update(dt, app)
   settings_timer = settings_timer + dt
   if settings_timer > 2 then
@@ -681,7 +689,10 @@ function app.mousepressed(x, y, button, presses) ui.mousepressed(x, y, button, p
 function app.mousereleased(x, y, button) ui.mousereleased(x, y, button) end
 function app.mousemoved(x, y) ui.mousemoved(x, y) end
 function app.wheelmoved(x, y) ui.wheelmoved(x, y) end
-function app.filedropped() end
+-- A shared game dropped onto the window opens as a new project.
+function app.filedropped(file)
+  app.settle(function() pages.share.import_file(app, file) end)
+end
 function app.resize() window.remember() end
 function app.focus() end
 

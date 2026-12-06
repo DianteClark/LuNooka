@@ -4,8 +4,8 @@ A cozy, code-first 2D game maker. Write your game's objects in Lua, give them
 ready-made abilities with `use(...)`, and draw, map, score and share it all in
 one place.
 
-LuNooka is young: the engine and the Play, Code, Art, Map and Sound pages
-work; the Share page is on its way.
+LuNooka is young, but all six pages work: Play, Code, Art, Map, Sound and
+Share.
 
 ## How a game works
 
@@ -43,6 +43,10 @@ Place things on a map, and move between maps with `go_to("Cave")`.
 The Sound page makes sound effects from a few dials (or one click: coin,
 jump, hit, explosion…) and songs on a four-track piano roll. Play them with
 `play("Zap")` and `music("Theme")`.
+
+The Share page makes a play file (`.love`) anyone with LÖVE can run, a
+Windows game (when LuNooka runs on Windows), a cartridge (`.lunooka`) that
+others drop onto LuNooka to open and remix, and GIFs and pictures of play.
 
 ## Download
 

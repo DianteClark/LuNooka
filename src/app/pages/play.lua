@@ -18,6 +18,7 @@ local SPEED_NAMES = { "Slower (¼)", "Slow (½)", "Normal", "Fast (2×)" }
 local S = {}
 
 local function reset()
+  if S and S.world then S.world:pause_music() end
   S = {
     slug = nil, world = nil, canvas = nil,
     running = true, speed = 3, muted = false,
@@ -174,6 +175,20 @@ function play.map_saved(app)
   local watched = w.map_name or start
   if sig(w.maps[watched]) ~= sig(maps[watched]) or w.start_map ~= start then S.restart_when_seen = true end
   w:set_maps(maps, start)
+end
+
+play.CLIP_FRAMES = 160 -- 8 seconds
+
+-- The last few seconds of play, as pictures (oldest first).
+function play.clip()
+  local out = {}
+  for i, f in ipairs(S.clip or {}) do out[i] = f end
+  return out
+end
+
+-- The game as it looks right now, as a picture.
+function play.snapshot()
+  return S.canvas and S.canvas:newImageData()
 end
 
 -- The mistake that stopped the game, if any: { title, text, object, line }.
@@ -373,6 +388,16 @@ local function game_view(r, app)
   lg.setCanvas(S.canvas)
   w:draw()
   lg.pop()
+  -- Keep the last few seconds, for GIFs (20 pictures a second).
+  if S.running and not w.error and w.frame ~= S.last_capture then
+    S.capture_tick = (S.capture_tick or 0) + 1
+    if S.capture_tick % 3 == 0 then
+      S.clip = S.clip or {}
+      S.clip[#S.clip + 1] = S.canvas:newImageData()
+      if #S.clip > play.CLIP_FRAMES then table.remove(S.clip, 1) end
+    end
+    S.last_capture = w.frame
+  end
   ui.draw_shadow(vr, 2)
   lg.setColor(1, 1, 1, 1)
   lg.draw(S.canvas, vr.x, vr.y, 0, s, s)

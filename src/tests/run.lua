@@ -13,6 +13,7 @@ local FILES = {
   "tests.test_art",
   "tests.test_map",
   "tests.test_sound",
+  "tests.test_share",
 }
 
 local function show(v)
