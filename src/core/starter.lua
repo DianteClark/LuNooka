@@ -64,6 +64,8 @@ function hit(other)
   if other.is("Basket") then
     game.score = game.score + 1
     play("coin")
+    burst(x, y, color, 10)
+    squash(other, 0.3)
     destroy()
   end
 end

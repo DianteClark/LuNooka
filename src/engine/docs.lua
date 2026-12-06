@@ -52,6 +52,26 @@ add("method", "has", { "ability" }, "True if this thing uses that ability.", "if
 add("method", "draw_self", {}, "Inside draw(): draws the thing's usual shape.", "function draw()\n  draw_self()\nend", "Drawing")
 add("function", "restart", {}, "Starts the whole game again from the beginning.", "if pressed(\"start\") then\n  restart()\nend", "Things")
 
+-- Game feel.
+add("function", "tween", { "thing", "values", "seconds", "ease", "done" }, "Glides values to new ones over time. Eases: smooth, linear, in, out, back, overshoot, bounce, elastic.",
+  "tween(me, { y = y - 20, alpha = 0 }, 0.4, \"out\")", "Game feel")
+add("function", "ease", { "name", "t" }, "How far along an ease is at t (0 to 1). Handy in draw().", "local k = ease(\"bounce\", t)", "Game feel")
+add("function", "freeze", { "seconds" }, "Stops everything for a moment: a tiny pause makes big hits feel big.", "freeze(0.06)", "Game feel")
+add("function", "flash", { "thing", "color", "seconds" }, "Lights a thing up for a moment, like when it's hit.", "flash(me, \"white\", 0.1)", "Game feel")
+add("function", "squash", { "thing", "amount", "seconds" }, "Squishes a thing and lets it spring back. Negative stretches it.", "squash(me, 0.3)", "Game feel")
+add("function", "burst", { "x", "y", "color", "count" }, "A puff of particles. Or burst(x, y, { color, count, speed, size, life, gravity }).",
+  "burst(x, y, \"yellow\", 12)", "Game feel")
+add("value", "me", nil, "This thing itself, to hand to tween(), flash(), squash() and friends.", "flash(me)", "Things")
+
+-- Talking.
+add("function", "say", { "text", "who", "done" }, "Shows words in a box at the bottom. The game waits until the player presses A or Enter.",
+  "say(\"Hello!\", \"Cat\")", "Talking")
+add("function", "talk", { "script", "done" }, "Says several lines. Start a line with a name and a colon to say who's talking.",
+  "talk([[\n  Cat: Hello!\n  You: Hi, Cat.\n]])", "Talking")
+add("function", "ask", { "question", "choices", "done" }, "Asks a question with choices. done(number, text) gets the one picked.",
+  "ask(\"Want a fish?\", { \"Yes\", \"No\" }, function(choice)\n  if choice == 1 then play(\"coin\") end\nend)", "Talking")
+add("function", "talking", {}, "True while words are showing.", "if not talking() then ... end", "Talking")
+
 -- Maps.
 add("function", "go_to", { "map" }, "Goes to another map from the Map page. Everything there now goes; the new map's things appear.",
   "if touching(\"Door\") then\n  go_to(\"Cave\")\nend", "Maps")
@@ -70,10 +90,10 @@ add("value", "time", nil, "Seconds since the game started.", "y = 50 + sin(time 
 add("value", "ticks", nil, "How many frames since the game started (60 a second).", "if ticks % 60 == 0 then ... end", "Time")
 
 -- Buttons.
-add("function", "down", { "button" }, "True while a button is held. Buttons: left, right, up, down, a, b, start (or any key, like \"space\").",
+add("function", "down", { "button", "player" }, "True while a button is held. Buttons: left, right, up, down, a, b, start (or any key, like \"space\"). Add a player number (1 to 4) for couch co-op.",
   "if down(\"left\") then\n  x = x - 2\nend", "Buttons")
-add("function", "pressed", { "button" }, "True only in the frame a button is pressed.", "if pressed(\"a\") then\n  play(\"jump\")\nend", "Buttons")
-add("function", "released", { "button" }, "True only in the frame a button is let go.", "if released(\"a\") then ... end", "Buttons")
+add("function", "pressed", { "button", "player" }, "True only in the frame a button is pressed.", "if pressed(\"a\") then\n  play(\"jump\")\nend", "Buttons")
+add("function", "released", { "button", "player" }, "True only in the frame a button is let go.", "if released(\"a\") then ... end", "Buttons")
 add("value", "mouse", nil, "The mouse: mouse.x, mouse.y, and mouse.down, mouse.pressed, mouse.released.",
   "if mouse.pressed then\n  spawn(\"Star\", mouse.x, mouse.y)\nend", "Buttons")
 
@@ -176,7 +196,8 @@ docs.STRING_ARGS = {
   go_to = { "map" },
   music = { "song" },
   down = { "button" }, pressed = { "button" }, released = { "button" },
-  text = { nil, nil, nil, "color", "align" }, rect = { nil, nil, nil, nil, "color" },
+  text = { nil, nil, nil, "color", "align" },
+  tween = { nil, nil, nil, "ease" }, ease = { "ease" }, flash = { nil, "color" }, burst = { nil, nil, "color" }, rect = { nil, nil, nil, nil, "color" },
   circle = { nil, nil, nil, "color" }, line = { nil, nil, nil, nil, "color" },
 }
 -- Values that take a name in quotes: color = "...".
@@ -190,6 +211,7 @@ docs.CHOICES = {
   color = palette.order,
   shape = { "box", "circle" },
   align = { "left", "center", "right" },
+  ease = require("engine.feel").EASE_ORDER,
 }
 
 -- What a choice means, for the suggestion list.
