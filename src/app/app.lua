@@ -294,6 +294,8 @@ local function register_commands()
     checked = function() return pages.map.is_on("grid") end, run = function() pages.map.toggle("grid") end })
   add({ id = "map.screen", group = "Map", label = "Show the screen size", enabled = on_map,
     checked = function() return pages.map.is_on("screen") end, run = function() pages.map.toggle("screen") end })
+  add({ id = "map.heat", group = "Map", label = "Playtest heat", enabled = on_map,
+    checked = function() return pages.map.is_on("heat") end, run = function() pages.map.toggle("heat") end })
   add({ id = "map.zoomin", group = "Map", label = "Zoom in", keys = "=", enabled = on_map, run = function() pages.map.zoom_by(1) end })
   add({ id = "map.zoomout", group = "Map", label = "Zoom out", keys = "-", enabled = on_map, run = function() pages.map.zoom_by(-1) end })
 
@@ -318,6 +320,10 @@ local function register_commands()
     run = function() app.go("play") pages.play.toggle_pause() end })
   add({ id = "game.step", group = "Game", label = "Go forward one frame", keys = "f7", enabled = has_project,
     run = function() app.go("play") pages.play.step_once() end })
+  add({ id = "game.back", group = "Game", label = "Rewind a moment", keys = "[", enabled = has_project,
+    run = function() app.go("play") pages.play.step_back(5) end })
+  add({ id = "game.forward", group = "Game", label = "Forward a moment", keys = "]", enabled = has_project,
+    run = function() app.go("play") pages.play.step_forward(5) end })
   add({ id = "game.mute", group = "Game", label = "Game sound", enabled = has_project,
     checked = function() return not pages.play.is_muted() end,
     run = function() pages.play.toggle_mute() end })
@@ -356,9 +362,9 @@ local function menus()
       item("art.onion"), { separator = true }, item("art.play"), item("art.prev"), item("art.next") } },
     { "Map", { item("map.new"), { separator = true }, item("map.tool.paint"), item("map.tool.fill"), item("map.tool.box"),
       item("map.tool.place"), item("map.tool.select"), { separator = true }, item("map.behind"), item("map.ground"),
-      { separator = true }, item("map.grid"), item("map.screen") } },
+      { separator = true }, item("map.grid"), item("map.screen"), item("map.heat") } },
     { "Sound", { item("sound.effect"), item("sound.song"), { separator = true }, item("sound.play") } },
-    { "Game", { item("game.restart"), item("game.pause"), item("game.step"), { separator = true }, item("game.mute") } },
+    { "Game", { item("game.restart"), item("game.pause"), item("game.step"), item("game.back"), item("game.forward"), { separator = true }, item("game.mute") } },
     { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
   }
 end

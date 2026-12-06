@@ -91,4 +91,23 @@ return {
     w.input:keypressed("z") w:step() w.input:keyreleased("z") w:step()
     equal(w.game.picked, "No")
   end,
+
+  rewinding_puts_things_back = function()
+    local w = make({ Game = 'score = 0\nfunction create() spawn("Ball", 0, 0) every(0.5, function() score = score + 1 end) end',
+      Ball = 'vx = 60\nbag = { "key" }\nfunction update() if ticks == 30 then destroy() spawn("Ball", 200, 0) end end' })
+    run(w, 10)
+    local snap = w:snapshot()
+    local x = w.api.find("Ball").x
+    run(w, 60)
+    check(w.game.score >= 2)
+    check(w.api.find("Ball").x ~= x, "a new ball")
+    w.api.find("Ball").bag[2] = "map"
+    w:restore(snap)
+    equal(w.api.count("Ball"), 1)
+    equal(w.api.find("Ball").x, x, "the first ball is back where it was")
+    equal(#w.api.find("Ball").bag, 1, "its list is as it was")
+    equal(w.game.score, 0)
+    run(w, 31)
+    equal(w.game.score, 1, "timers pick up where they were")
+  end,
 }

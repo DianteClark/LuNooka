@@ -11,7 +11,12 @@ local lg = love.graphics
 
 local play = { id = "play", title = "Play", icon = "play" }
 
+local serialize = require("util.serialize")
+local files = require("util.files")
+
 local SPEEDS = { 0.25, 0.5, 1, 2 }
+local REWIND_KEEP = 300 -- snapshots, one every other frame: 10 seconds
+local HEAT_CELL = 8
 local SPEED_NAMES = { "Slower (¼)", "Slow (½)", "Normal", "Fast (2×)" }
 
 -- Everything about the running game. Reset when another game opens.
@@ -25,6 +30,7 @@ local function reset()
     acc = 0, stamp = nil, stamp_timer = 0,
     selected = nil, messages = {}, unread = 0, side_tab = 1,
     reload_error = nil, ever_focused = false,
+    history = {}, rewind = nil,
   }
 end
 reset()
@@ -62,6 +68,7 @@ function play.ensure(app)
     return nil
   end
   if S.slug ~= p.slug or not S.world then
+    if play.heat_slug ~= p.slug then play.load_heat(p) end
     reset()
     S.slug = p.slug
     S.world = new_world(p)
@@ -84,7 +91,82 @@ end
 function play.toggle_pause()
   if not S.world then return end
   S.running = not S.running
-  if S.running then S.selected = nil end
+  if S.running then
+    S.selected = nil
+    -- Carrying on from a moment in the past: what came after is forgotten.
+    if S.rewind then
+      for i = #S.history, S.rewind + 1, -1 do S.history[i] = nil end
+      S.rewind = nil
+    end
+  end
+end
+
+-- Goes back (or forward) through the last few seconds, while paused.
+function play.rewind_to(i)
+  local w = S.world
+  if not w or #S.history == 0 then return end
+  S.running = false
+  i = math.max(1, math.min(#S.history, i))
+  S.rewind = i
+  w:restore(S.history[i])
+  S.selected = nil
+end
+
+function play.step_back(n)
+  if #S.history == 0 then return end
+  play.rewind_to((S.rewind or #S.history) - (n or 1))
+end
+
+function play.step_forward(n)
+  if not S.rewind then return end
+  play.rewind_to(S.rewind + (n or 1))
+end
+
+-- --------------------------------------------------------------- heatmaps ---
+-- Where the players went while you played (things that use "move" or
+-- "platformer"), for each map. Kept in the project's playtest.lua.
+
+play.heat = {}
+
+function play.load_heat(p)
+  play.heat_slug = p.slug
+  play.heat = serialize.decode(files.read(require("core.project").path(p.slug, "playtest.lua")) or "") or {}
+  play.heat_dirty, play.heat_timer = false, 0
+end
+
+function play.save_heat(app)
+  if not (play.heat_dirty and app.project and play.heat_slug == app.project.slug) then return end
+  files.write(require("core.project").path(app.project.slug, "playtest.lua"), serialize.encode(play.heat))
+  play.heat_dirty = false
+end
+
+function play.heat_for(map_name) return play.heat[map_name] end
+
+function play.clear_heat(app, map_name)
+  play.heat[map_name] = nil
+  play.heat_dirty = true
+  play.save_heat(app)
+end
+
+local PLAYER_ABILITIES = { move = true, platformer = true }
+
+local function record_heat(w)
+  if not w.map_name or w.frame % 6 ~= 0 then return end
+  local h = play.heat[w.map_name]
+  if not h then
+    h = { cell = HEAT_CELL, cells = {} }
+    play.heat[w.map_name] = h
+  end
+  for _, o in ipairs(w.things) do
+    for _, a in ipairs(o._abilities) do
+      if PLAYER_ABILITIES[a.name] then
+        local key = math.floor(o.x / h.cell) .. "," .. math.floor(o.y / h.cell)
+        h.cells[key] = (h.cells[key] or 0) + 1
+        play.heat_dirty = true
+        break
+      end
+    end
+  end
 end
 
 function play.step_once()
@@ -225,7 +307,18 @@ function play.update(dt, app)
       S.acc = S.acc - world.STEP
       w:step()
       if w.error then break end
+      -- Remember the moment, for rewinding (every other frame).
+      if w.frame % 2 == 0 then
+        S.history[#S.history + 1] = w:snapshot()
+        if #S.history > REWIND_KEEP then table.remove(S.history, 1) end
+      end
+      record_heat(w)
     end
+  end
+  play.heat_timer = (play.heat_timer or 0) + dt
+  if play.heat_timer > 5 then
+    play.heat_timer = 0
+    play.save_heat(app)
   end
   if w.error and not S.error_logged then
     S.error_logged = true
@@ -443,6 +536,32 @@ local function game_view(r, app)
   -- Little hints along the bottom.
   local hint
   if w.error then hint = nil
+  elseif paused and #S.history > 1 then
+    -- The rewind bar: drag back through the last few seconds.
+    hint = nil
+    local f = theme.fonts.small
+    local bw = math.min(r.w - m.pad * 4, 520 * theme.zoom)
+    local br = rect.new(math.floor(r.x + (r.w - bw) / 2), r.y + r.h - m.pad - 30 * theme.zoom, bw, 26 * theme.zoom)
+    ui.draw_rect(rect.inset(br, -6), theme.alpha(c.window, 0.9), (br.h + 12) / 2)
+    local label_w = 128 * theme.zoom
+    local track = rect.new(br.x + 8, br.y + br.h / 2 - 3, br.w - label_w - 16, 6)
+    ui.draw_rect(track, c.surface_active, 3)
+    local n = #S.history
+    local at = S.rewind or n
+    local t = (at - 1) / math.max(1, n - 1)
+    ui.draw_rect(rect.new(track.x, track.y, track.w * t, track.h), theme.page_color("play"), 3)
+    lg.setColor(c.text)
+    lg.circle("fill", track.x + track.w * t, track.y + 3, 7, 20)
+    local back = (n - at) * 2 * world.STEP
+    ui.draw_text(back < 0.05 and "Now" or string.format("%.1f s ago", back), rect.new(track.x + track.w + 8, br.y, label_w, br.h),
+      f, c.text_muted, "left")
+    local _, _, _, held = ui.interact(ui.id("play:rewind"), rect.new(track.x - 8, br.y, track.w + 16, br.h))
+    if held then
+      local k = math.max(0, math.min(1, (ui.input.mx - track.x) / track.w))
+      local i = math.floor(1 + k * (n - 1) + 0.5)
+      if i ~= S.rewind then play.rewind_to(i) end
+    end
+    ui.tooltip("Drag back in time, change the code if you like, then carry on from there. [ and ] step too.")
   elseif paused then hint = "Paused. Click anything in the game to look inside."
   elseif not focused then hint = S.ever_focused and "Click the game to play again" or "Click the game to play  ·  Esc lets go"
   end
