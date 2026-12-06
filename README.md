@@ -1,14 +1,30 @@
 # LuNooka
 
-A 2D game maker where your game is always running, everything is made of **behaviours**, and code is friendly enough for your first game and deep enough for your fiftieth.
+A cozy, code-first 2D game maker. Write your game's objects in Lua, give them
+ready-made abilities with `use(...)`, and draw, map, score and share it all in
+one place.
 
-- **Make things that just work:** give an apple *Fall*, a basket *Move with arrows*, a door *Go to*. No code needed.
-- **Grow into code:** every behaviour is real Lua you can open, copy and change. Write your own in a few lines.
-- **See it live:** the scene runs while you edit it. Change a number and watch it happen.
-- **All in one place:** sprites, maps, sound, music, code and export, built with [LÖVE](https://love2d.org).
+LuNooka is at the very start: the app shell is in place, and the six pages
+(Play, Code, Art, Map, Sound, Share) are on their way.
 
-> **Status:** starting fresh. Read the plan in [docs/design.md](docs/design.md); building begins with Milestone 0.
+## Run it
+
+Install [LÖVE 11.5](https://love2d.org), then from this folder:
+
+```sh
+love src          # open LuNooka
+love src --test   # run the tests
+```
+
+## Build it
+
+```sh
+tools/build.sh all   # Windows, macOS, Linux and web, into build/
+```
+
+Pushing a `v*` tag builds everything and attaches it to a GitHub release.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. Fonts: Inter and JetBrains Mono, both under the SIL Open Font Licence
+(see `src/assets/fonts`).

@@ -1,0 +1,577 @@
+-- The editor's shell: top bar with menus, the page tabs, the status bar,
+-- and the dialogs that belong to the whole app (settings, the command
+-- palette, "save before closing?").
+local ui = require("ui")
+local rect = require("ui.rect")
+local commands = require("app.commands")
+local window = require("app.window")
+local toast = require("app.toast")
+local settings = require("util.settings")
+local project = require("core.project")
+local info = require("version")
+
+local theme = ui.theme
+local lg = love.graphics
+
+local app = {
+  page = "home",
+  project = nil,
+  palette = nil,      -- { query, index } while the command palette is open
+  settings_open = false,
+  about_open = false,
+  pending = nil,      -- { text, after } waiting on "save changes?"
+}
+
+local coming = require("app.pages.coming")
+local pages = {
+  home = require("app.pages.home"),
+  play = coming({ id = "play", title = "Play", icon = "play",
+    blurb = "Your game, running live while you build it.",
+    points = { "Change things and see them happen straight away", "Pause, look inside, and rewind",
+      "Click anything to see its code and settings" } }),
+  code = coming({ id = "code", title = "Code", icon = "code",
+    blurb = "Where your objects come to life.",
+    points = { "Colourful, friendly code with suggestions as you type", "Mistakes explained in plain words",
+      "Drag numbers and watch the game change" } }),
+  art = coming({ id = "art", title = "Art", icon = "art",
+    blurb = "Draw sprites and animations, pixel by pixel.",
+    points = { "Layers, frames and onion skin", "Draw the hitbox along with the sprite", "Palettes you can swap" } }),
+  map = coming({ id = "map", title = "Map", icon = "map",
+    blurb = "Paint your levels and place things in them.",
+    points = { "Tile stamps and auto-tiling", "Solid, one-way, ladder and water tiles", "Drop objects right onto the map" } }),
+  sound = coming({ id = "sound", title = "Sound", icon = "sound",
+    blurb = "Sound effects and music.",
+    points = { "One-click effects: jump, coin, explosion…", "Patterns and a piano roll for music",
+      "Hear it in the game as you change it" } }),
+  share = coming({ id = "share", title = "Share", icon = "share",
+    blurb = "Get your game in front of people.",
+    points = { "Windows, Mac, Linux and web in one click", "Save a GIF of the last few seconds",
+      "Cartridges that others can open and remix" } }),
+}
+app.pages = pages
+app.page_order = { "play", "code", "art", "map", "sound", "share" }
+
+-- ------------------------------------------------------------ projects ---
+
+function app.toast(text, kind) toast.show(text, kind) end
+
+local function set_title()
+  local t = info.name
+  if app.project then
+    t = app.project.data.name .. (app.project:is_dirty() and " •" or "") .. " — " .. info.name
+  end
+  if t ~= app.title then
+    app.title = t
+    love.window.setTitle(t)
+  end
+end
+
+-- Runs `after` once the current project's changes are saved or let go.
+local function settle(after)
+  if app.project and app.project:is_dirty() then
+    app.pending = { after = after }
+  else
+    after()
+  end
+end
+app.settle = settle
+
+function app.open_project(slug)
+  settle(function()
+    local p, err = project.open(slug)
+    if not p then
+      app.toast("Couldn't open it: " .. tostring(err), "danger")
+      return
+    end
+    app.project = p
+    settings.set("last_project", slug)
+    app.page = settings.get("last_page") or "play"
+    if not pages[app.page] or app.page == "home" then app.page = "play" end
+  end)
+end
+
+function app.new_project(name)
+  settle(function()
+    local p, err = project.create(name)
+    if not p then
+      app.toast("Couldn't make it: " .. tostring(err), "danger")
+      return
+    end
+    app.project = p
+    settings.set("last_project", p.slug)
+    app.page = "play"
+    pages.home.refresh()
+    app.toast("Made " .. p.data.name .. ". Have fun!", "success")
+  end)
+end
+
+function app.save()
+  local p = app.project
+  if not p then return false end
+  local ok, err = p:save()
+  if ok then app.toast("Saved", "success")
+  else app.toast("Couldn't save: " .. tostring(err), "danger") end
+  return ok
+end
+
+function app.close_project()
+  settle(function()
+    app.project = nil
+    app.page = "home"
+    settings.set("last_project", nil)
+    pages.home.refresh()
+  end)
+end
+
+function app.rename_project(slug, name)
+  if app.project and app.project.slug == slug then
+    app.project:rename(name)
+    app.project:save()
+    return
+  end
+  local p = project.open(slug)
+  if p then
+    p:rename(name)
+    p:save()
+  end
+end
+
+function app.delete_project(slug)
+  if app.project and app.project.slug == slug then
+    app.project = nil
+    app.page = "home"
+  end
+  if project.delete(slug) then app.toast("Deleted", "info") end
+end
+
+function app.go(page)
+  if not pages[page] then return end
+  if page ~= "home" and not app.project then
+    app.toast("Open or make a game first", "warning")
+    return
+  end
+  app.page = page
+  if page ~= "home" then settings.set("last_page", page) end
+end
+
+-- ------------------------------------------------------------ commands ---
+
+local function has_project() return app.project ~= nil end
+
+local function zoom_by(d)
+  local z = math.floor((theme.zoom + d) * 10 + 0.5) / 10
+  theme.apply(theme.name, z)
+  settings.set("zoom", theme.zoom)
+end
+
+local function register_commands()
+  local add = commands.add
+  add({ id = "file.new", group = "File", label = "New game…", keys = "ctrl+n", run = function()
+    app.page = "home"
+    pages.home.new_game()
+  end })
+  add({ id = "file.home", group = "File", label = "Your games", keys = "ctrl+o", run = function() app.page = "home" end })
+  add({ id = "file.save", group = "File", label = "Save", keys = "ctrl+s", enabled = has_project, run = app.save })
+  add({ id = "file.close", group = "File", label = "Close game", keys = "ctrl+w", enabled = has_project, run = app.close_project })
+  add({ id = "file.folder", group = "File", label = "Show game folder", enabled = has_project, run = function()
+    love.system.openURL("file://" .. app.project:disk_path())
+  end })
+  add({ id = "file.quit", group = "File", label = "Quit", keys = "ctrl+q", run = function() love.event.quit() end })
+
+  add({ id = "edit.undo", group = "Edit", label = "Undo", keys = "ctrl+z",
+    enabled = function() return app.project and app.project.history:can_undo() end,
+    run = function()
+      local label = app.project.history:undo()
+      if label then app.toast("Undid " .. label:lower(), "info") end
+    end })
+  add({ id = "edit.redo", group = "Edit", label = "Redo", keys = "ctrl+y",
+    enabled = function() return app.project and app.project.history:can_redo() end,
+    run = function()
+      local label = app.project.history:redo()
+      if label then app.toast("Redid " .. label:lower(), "info") end
+    end })
+  add({ id = "edit.redo2", keys = "ctrl+shift+z", hidden = true, run = function() commands.run("edit.redo") end })
+  add({ id = "edit.palette", group = "Edit", label = "Find any action…", keys = "ctrl+shift+p", run = function()
+    app.palette = { query = "", index = 1, fresh = true }
+  end })
+  add({ id = "edit.palette2", keys = "f1", hidden = true, run = function() commands.run("edit.palette") end })
+  add({ id = "edit.settings", group = "Edit", label = "Settings…", keys = "ctrl+,", run = function() app.settings_open = true end })
+
+  for i, id in ipairs(app.page_order) do
+    local p = pages[id]
+    add({ id = "go." .. id, group = "Go to", label = p.title, keys = "ctrl+" .. i, enabled = has_project,
+      run = function() app.go(id) end })
+  end
+  add({ id = "go.home", group = "Go to", label = "Home", keys = "ctrl+0", run = function() app.go("home") end })
+
+  add({ id = "view.fullscreen", group = "View", label = "Fullscreen", keys = "f11", run = window.toggle_fullscreen,
+    checked = window.is_fullscreen })
+  add({ id = "view.fullscreen2", keys = "alt+return", hidden = true, run = window.toggle_fullscreen })
+  add({ id = "view.bigger", group = "View", label = "Bigger interface", keys = "ctrl+=", run = function() zoom_by(0.1) end })
+  add({ id = "view.smaller", group = "View", label = "Smaller interface", keys = "ctrl+-", run = function() zoom_by(-0.1) end })
+  add({ id = "view.normal", group = "View", label = "Normal size", run = function()
+    theme.apply(theme.name, 1)
+    settings.set("zoom", 1)
+  end })
+  for _, name in ipairs(theme.order) do
+    add({ id = "view.theme." .. name, group = "View", label = theme.palettes[name].name .. " theme",
+      checked = function() return theme.name == name end,
+      run = function()
+        theme.apply(name, theme.zoom)
+        settings.set("theme", name)
+      end })
+  end
+
+  add({ id = "help.about", group = "Help", label = "About LuNooka", run = function() app.about_open = true end })
+  add({ id = "help.website", group = "Help", label = "LuNooka on GitHub", run = function()
+    love.system.openURL("https://github.com/" .. info.repo)
+  end })
+  add({ id = "help.bug", group = "Help", label = "Report a problem", run = function()
+    love.system.openURL("https://github.com/" .. info.repo .. "/issues/new")
+  end })
+end
+
+local function item(id)
+  local c = commands.get(id)
+  return { label = c.label, shortcut = commands.key_text(c.keys), enabled = commands.enabled(id),
+    checked = c.checked and c.checked() or nil, run = function() commands.run(id) end }
+end
+
+local function menus()
+  local themes = {}
+  for _, name in ipairs(theme.order) do themes[#themes + 1] = item("view.theme." .. name) end
+  local view = { item("view.fullscreen"), { separator = true }, item("view.bigger"), item("view.smaller"),
+    item("view.normal"), { separator = true } }
+  for _, t in ipairs(themes) do view[#view + 1] = t end
+  return {
+    { "File", { item("file.new"), item("file.home"), item("file.save"), { separator = true }, item("file.folder"),
+      item("file.close"), { separator = true }, item("file.quit") } },
+    { "Edit", { item("edit.undo"), item("edit.redo"), { separator = true }, item("edit.palette"), item("edit.settings") } },
+    { "View", view },
+    { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
+  }
+end
+
+-- ------------------------------------------------------------ drawing ---
+
+local function logo(cx, cy, size)
+  local c = theme.colors
+  lg.setColor(theme.alpha(c.sunflower, 0.16))
+  lg.circle("fill", cx, cy, size * 0.62, 32)
+  lg.setColor(c.sunflower)
+  lg.circle("fill", cx, cy, size * 0.36, 32)
+  lg.setColor(c.window)
+  lg.circle("fill", cx + size * 0.17, cy - size * 0.12, size * 0.3, 32)
+end
+
+local function top_bar(r)
+  local c, m = theme.colors, theme.m
+  ui.draw_rect(r, c.window)
+  local inner = rect.inset(r, m.pad, 0)
+  local brand = rect.cut_left(inner, 130 * theme.zoom)
+  logo(brand.x + 16, brand.y + brand.h / 2, 26 * theme.zoom)
+  ui.draw_text("LuNooka", rect.new(brand.x + 36 * theme.zoom, brand.y, brand.w, brand.h), theme.fonts.heading, c.text, "left")
+  -- Menus
+  local f = theme.fonts.body
+  for _, menu in ipairs(menus()) do
+    local w = f:getWidth(menu[1]) + m.pad * 2
+    local mr = rect.new(inner.x, inner.y + (inner.h - m.row) / 2, w, m.row)
+    inner.x, inner.w = inner.x + w + 2, inner.w - w - 2
+    local id = "menubar:" .. menu[1]
+    local open = ui.menu_open(id)
+    local hovered, pressed = ui.interact(id, mr)
+    if open or hovered then ui.draw_rect(mr, open and c.surface_active or c.surface_hover, m.radius - 2) end
+    ui.draw_text(menu[1], mr, f, (open or hovered) and c.text or c.text_muted, "center")
+    if pressed then
+      if open then ui.close_menu() else ui.open_menu(id, menu[2], rect.new(mr.x, mr.y + mr.h + 4, 0, 0)) end
+    elseif hovered and ui.menu_open() and not open and ui.menu_open() then
+      -- Sliding across the bar switches menus, like a desktop app.
+      local any = false
+      for _, other in ipairs(menus()) do if ui.menu_open("menubar:" .. other[1]) then any = true end end
+      if any then ui.open_menu(id, menu[2], rect.new(mr.x, mr.y + mr.h + 4, 0, 0)) end
+    end
+  end
+  -- Right side: the game's name and Play.
+  if app.project then
+    local play = rect.cut_right(inner, 116 * theme.zoom)
+    local pr = rect.new(play.x, play.y + (play.h - m.row - 4) / 2, play.w, m.row + 4)
+    if ui.button("Play", { rect = pr, variant = "primary", icon = "play", id = "top:play",
+      tooltip = "Play your game (F5). It's on its way!" }) then
+      app.go("play")
+    end
+    rect.cut_right(inner, m.pad)
+    local dirty = app.project:is_dirty()
+    local name = app.project.data.name
+    local nf = theme.fonts.label
+    local nr = rect.cut_right(inner, math.min(inner.w, nf:getWidth(name) + 30))
+    ui.draw_text(name, rect.new(nr.x, nr.y, nr.w - 16, nr.h), nf, c.text, "right")
+    if dirty then
+      lg.setColor(c.sunflower)
+      lg.circle("fill", nr.x + nr.w - 6, nr.y + nr.h / 2, 3.5, 16)
+      ui.interact("top:dirty", rect.new(nr.x + nr.w - 14, nr.y + nr.h / 2 - 8, 16, 16))
+      ui.tooltip("Unsaved changes (Ctrl+S saves)")
+    end
+  end
+end
+
+local function page_tabs(r)
+  local c, m = theme.colors, theme.m
+  ui.draw_rect(r, c.window)
+  local x = r.x + m.pad
+  local f = theme.fonts.label
+  local tabs = { "home" }
+  if app.project then for _, id in ipairs(app.page_order) do tabs[#tabs + 1] = id end end
+  for i, id in ipairs(tabs) do
+    local p = pages[id]
+    local label = id == "home" and "" or p.title
+    local w = id == "home" and (m.row + 6) or (f:getWidth(label) + m.pad * 2 + 24 * theme.zoom)
+    local tr = rect.new(x, r.y + 4, w, r.h - 8)
+    local active = app.page == id
+    local hovered, _, clicked = ui.interact("tab:" .. id, tr)
+    local col = theme.page_color(id)
+    if active then ui.draw_rect(tr, theme.alpha(col, 0.16), m.radius)
+    elseif hovered then ui.draw_rect(tr, c.surface_hover, m.radius) end
+    if active then ui.draw_rect(rect.new(tr.x + m.pad * 0.75, tr.y + tr.h - 3, tr.w - m.pad * 1.5, 3), col, 1.5) end
+    local icol = (active or hovered) and col or theme.alpha(col, 0.7)
+    if id == "home" then
+      ui.icon("home", tr.x + tr.w / 2, tr.y + tr.h / 2, 16 * theme.zoom, active and col or c.text_muted)
+      ui.tooltip("Your games (Ctrl+0)")
+    else
+      ui.icon(p.icon, tr.x + m.pad + 7 * theme.zoom, tr.y + tr.h / 2, 15 * theme.zoom, icol)
+      ui.draw_text(label, rect.new(tr.x + m.pad + 18 * theme.zoom, tr.y, tr.w, tr.h), f,
+        active and c.text or (hovered and c.text or c.text_muted), "left")
+      ui.tooltip(p.title .. " (Ctrl+" .. (i - 1) .. ")")
+    end
+    if hovered then ui.set_cursor("hand") end
+    if clicked then app.go(id) end
+    x = x + w + 4
+  end
+end
+
+local function status_bar(r)
+  local c, m = theme.colors, theme.m
+  ui.draw_rect(r, c.window)
+  local f = theme.fonts.small
+  local left
+  if app.project then
+    left = app.project:is_dirty() and "Unsaved changes" or "All saved"
+  else
+    left = "No game open"
+  end
+  ui.draw_text(left, rect.new(r.x + m.pad, r.y, r.w / 2, r.h), f, c.text_faint, "left")
+  local right = info.name .. " " .. info.version
+  if theme.zoom ~= 1 then right = math.floor(theme.zoom * 100 + 0.5) .. "%   ·   " .. right end
+  ui.draw_text(right, rect.new(r.x, r.y, r.w - m.pad, r.h), f, c.text_faint, "right")
+end
+
+-- The command palette: type to find any action.
+local function draw_palette()
+  local pal = app.palette
+  if not pal then return end
+  local results = commands.search(pal.query)
+  local shown = math.min(#results, 10)
+  pal.index = math.max(1, math.min(pal.index, math.max(1, shown)))
+  local open = ui.modal("palette", true, { width = 560, height = 100 + math.max(1, shown) * 34, closable = false },
+    function(r, close)
+      local c, m = theme.colors, theme.m
+      ui.begin_layout(r, { gap = 4 })
+      if pal.fresh then ui.set_focus(ui.id("q")) pal.fresh = false end
+      local q, _, submitted = ui.text_input("q", pal.query, { placeholder = "Type what you want to do…", max_len = 60 })
+      if q ~= pal.query then pal.query, pal.index = q, 1 end
+      ui.space(4)
+      for i = 1, shown do
+        local cmd = results[i]
+        local row = ui.next(30 * theme.zoom)
+        local hovered, _, clicked = ui.interact(ui.id("r" .. i), row)
+        if hovered then pal.index = i end
+        if i == pal.index then ui.draw_rect(row, c.surface_hover, m.radius - 2) end
+        local enabled = commands.enabled(cmd.id)
+        local label = (cmd.group and (cmd.group .. ": ") or "") .. cmd.label
+        ui.draw_text(label, rect.new(row.x + m.pad, row.y, row.w - 150, row.h), theme.fonts.body,
+          enabled and c.text or c.text_faint, "left")
+        if cmd.keys then
+          ui.draw_text(commands.key_text(cmd.keys), rect.new(row.x, row.y, row.w - m.pad, row.h), theme.fonts.small,
+            c.text_faint, "right")
+        end
+        if clicked then close() app.palette = nil commands.run(cmd.id) end
+      end
+      if shown == 0 then ui.label("Nothing matches that. Try other words.", { font = theme.fonts.body, color = c.text_faint }) end
+      ui.end_layout()
+      for _, k in ipairs(ui.input.keys) do
+        if k.key == "down" then pal.index = pal.index % math.max(1, shown) + 1
+        elseif k.key == "up" then pal.index = (pal.index - 2) % math.max(1, shown) + 1
+        elseif k.key == "escape" then close() end
+      end
+      if submitted and results[pal.index] then
+        close()
+        app.palette = nil
+        commands.run(results[pal.index].id)
+      end
+    end)
+  if not open then app.palette = nil end
+end
+
+local function draw_settings()
+  app.settings_open = ui.modal("settings", app.settings_open, { title = "Settings", width = 480, height = 220 },
+    function(r)
+      ui.begin_layout(r)
+      local names = {}
+      local current = 1
+      for i, name in ipairs(theme.order) do
+        names[i] = theme.palettes[name].name
+        if name == theme.name then current = i end
+      end
+      local pick, changed = ui.dropdown("theme", current, names, { label = "Theme" })
+      if changed then commands.run("view.theme." .. theme.order[pick]) end
+      local z, zchanged = ui.slider("zoom", theme.zoom, { label = "Interface size", min = 0.8, max = 1.5, step = 0.1,
+        format = function(v) return math.floor(v * 100 + 0.5) .. "%" end })
+      if zchanged then
+        theme.apply(theme.name, z)
+        settings.set("zoom", theme.zoom)
+      end
+      local fs, fchanged = ui.toggle("Fullscreen (F11)", window.is_fullscreen())
+      if fchanged and fs ~= window.is_fullscreen() then window.toggle_fullscreen() end
+      ui.end_layout()
+    end)
+end
+
+local function draw_about()
+  app.about_open = ui.modal("about", app.about_open, { width = 420, height = 280 }, function(r)
+    local c = theme.colors
+    logo(r.x + r.w / 2, r.y + 34 * theme.zoom, 64 * theme.zoom)
+    ui.begin_layout(rect.new(r.x, r.y + 78 * theme.zoom, r.w, r.h))
+    ui.label(info.name, { font = theme.fonts.title, align = "center" })
+    ui.label("Version " .. info.version, { font = theme.fonts.body, color = c.text_muted, align = "center" })
+    ui.space(6)
+    ui.paragraph("A cozy, code-first game maker. Made with LÖVE. Fonts: Inter and JetBrains Mono.",
+      { align = "center", font = theme.fonts.small })
+    ui.end_layout()
+  end)
+end
+
+-- "You have unsaved changes": Save, Don't save, Cancel.
+local function draw_pending()
+  local pend = app.pending
+  if not pend then return end
+  local open = ui.modal("unsaved", true, { title = "Save your changes?", width = 460, height = 200 }, function(r, close)
+    ui.begin_layout(r)
+    ui.paragraph((app.project and app.project.data.name or "This game") .. " has changes that aren't saved yet.")
+    ui.space(theme.m.pad)
+    local cols = ui.row({ 1, "120", "110", "110" })
+    if ui.button("Don't save", { rect = cols[2], variant = "ghost" }) then
+      close()
+      app.project.history:mark_saved()
+      app.pending = nil
+      pend.after()
+    end
+    if ui.button("Cancel", { rect = cols[3] }) then close() app.pending = nil end
+    if ui.button("Save", { rect = cols[4], variant = "primary" }) then
+      close()
+      app.pending = nil
+      if app.save() then pend.after() end
+    end
+    ui.end_layout()
+  end)
+  if not open then app.pending = nil end
+end
+
+-- ------------------------------------------------------------ callbacks ---
+
+function app.load()
+  window.open() -- first: fonts need the window (and its pixel density)
+  theme.apply(settings.get("theme"), settings.get("zoom"))
+  love.keyboard.setKeyRepeat(true)
+  register_commands()
+  -- Open the last game, if it's still there.
+  local last = settings.get("last_project")
+  if last and love.filesystem.getInfo(project.path(last, "project.lua")) then
+    local p = project.open(last)
+    if p then
+      app.project = p
+      local pg = settings.get("last_page")
+      app.page = pages[pg] and pg ~= "home" and pg or "play"
+    end
+  end
+end
+
+local settings_timer = 0
+function app.update(dt)
+  toast.update(dt)
+  settings_timer = settings_timer + dt
+  if settings_timer > 2 then
+    settings_timer = 0
+    settings.save()
+  end
+  set_title()
+end
+
+function app.draw()
+  local w, h = lg.getDimensions()
+  local c, m = theme.colors, theme.m
+  ui.begin_frame(love.timer.getDelta())
+  lg.clear(c.window)
+  local screen = rect.new(0, 0, w, h)
+  top_bar(rect.cut_top(screen, m.top_bar))
+  page_tabs(rect.cut_top(screen, math.floor(m.row * 1.35)))
+  local status = rect.cut_bottom(screen, m.status_bar)
+  status_bar(status)
+  local body = rect.inset(screen, m.gap, 2, m.gap, 0)
+  ui.draw_rect(body, c.panel, m.radius + 2)
+  local page = pages[app.page] or pages.home
+  ui.push_clip(body)
+  page.draw(body, app)
+  ui.pop_clip()
+  draw_settings()
+  draw_about()
+  draw_palette()
+  draw_pending()
+  ui.menus_frame()
+  ui.overlay(function() toast.draw(ui, status.y - m.gap) end)
+  ui.end_frame()
+end
+
+local is_mac = love.system.getOS() == "OS X"
+
+-- Keys typed into a text box stay there, except these app-wide ones.
+local function global_while_typing(ev)
+  if ev.key:match("^f%d+$") then return true end
+  if ev.alt and ev.key == "return" then return true end
+  return ev.ctrl and (ev.key == "s" or ev.key == "q" or ev.key == "n" or ev.key == "o" or ev.key == "w"
+    or ev.key == "," or ev.key == "=" or ev.key == "-" or ev.key:match("^%d$") or (ev.shift and ev.key == "p"))
+end
+
+function app.keypressed(key)
+  local ev = {
+    key = key,
+    ctrl = love.keyboard.isDown("lctrl", "rctrl") or (is_mac and love.keyboard.isDown("lgui", "rgui")),
+    shift = love.keyboard.isDown("lshift", "rshift"),
+    alt = love.keyboard.isDown("lalt", "ralt"),
+  }
+  -- Text boxes, menus and dialogs see every key first.
+  ui.key(ev)
+  if ui.focus and not global_while_typing(ev) then return end
+  if (ui.modal_open or ui.menu_open()) and not ev.ctrl and not ev.key:match("^f%d+$") then return end
+  commands.handle_key(ev)
+end
+
+function app.keyreleased() end
+function app.textinput(text) ui.textinput(text) end
+function app.mousepressed(x, y, button, presses) ui.mousepressed(x, y, button, presses) end
+function app.mousereleased(x, y, button) ui.mousereleased(x, y, button) end
+function app.mousemoved(x, y) ui.mousemoved(x, y) end
+function app.wheelmoved(x, y) ui.wheelmoved(x, y) end
+function app.filedropped() end
+function app.resize() window.remember() end
+function app.focus() end
+
+function app.quit()
+  window.remember()
+  settings.save()
+  if app.project and app.project:is_dirty() then
+    app.pending = { after = function() love.event.quit() end }
+    return true -- not yet: ask first
+  end
+  return false
+end
+
+return app
