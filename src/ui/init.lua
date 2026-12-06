@@ -47,16 +47,44 @@ local pressed_id
 
 -- ------------------------------------------------------------- input ---
 
+-- Mouse buttons are queued and handed out at the start of each frame, so
+-- that a click always lands on what's under the mouse (even when the mouse
+-- only just got there), and a very quick click still counts as a press
+-- followed by a release.
+local mouse_queue = {}
+local prev_mx, prev_my
+
 function ui.mousepressed(x, y, button, presses)
-  input.pressed[button] = true
-  input.down[button] = true
-  input.presses = presses or 1
-  input.press_x, input.press_y = x, y
+  mouse_queue[#mouse_queue + 1] = { "press", x, y, button, presses or 1 }
 end
 
-function ui.mousereleased(_, _, button)
-  input.released[button] = true
-  input.down[button] = false
+function ui.mousereleased(x, y, button)
+  mouse_queue[#mouse_queue + 1] = { "release", x, y, button }
+end
+
+local function apply_mouse_events()
+  local pressed_now = false
+  while #mouse_queue > 0 do
+    local ev = mouse_queue[1]
+    if ev[1] == "press" then
+      if pressed_now then break end
+      -- Let the hover catch up with a mouse that just moved.
+      if not ev.waited and (ev[2] ~= prev_mx or ev[3] ~= prev_my) then
+        ev.waited = true
+        break
+      end
+      input.pressed[ev[4]] = true
+      input.down[ev[4]] = true
+      input.presses = ev[5]
+      input.press_x, input.press_y = ev[2], ev[3]
+      pressed_now = true
+    else
+      if pressed_now then break end
+      input.released[ev[4]] = true
+      input.down[ev[4]] = false
+    end
+    table.remove(mouse_queue, 1)
+  end
 end
 
 function ui.mousemoved(x, y)
@@ -90,6 +118,8 @@ function ui.begin_frame(dt)
   ui.modal_seen = false
   ui.time = ui.time + dt
   input.mx, input.my = love.mouse.getPosition()
+  apply_mouse_events()
+  prev_mx, prev_my = input.mx, input.my
   ui.hot = nil
   cursor_wanted = nil
   focus_claimed = false

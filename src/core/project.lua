@@ -1,12 +1,14 @@
 -- Projects: one folder each, inside "projects/" in LÖVE's save folder.
 --
---   projects/<slug>/project.lua    name, dates, format
+--   projects/<slug>/project.lua    name, dates, format, game size, object order
+--   projects/<slug>/code/<Name>.lua one file per object ("Game" starts first)
 --
 -- The slug (folder name) never changes after creation, so renaming a
 -- project is just changing its name.
 local serialize = require("util.serialize")
 local files = require("util.files")
 local History = require("core.history")
+local starter = require("core.starter")
 local info = require("version")
 
 local fs = love.filesystem
@@ -14,6 +16,7 @@ local fs = love.filesystem
 local project = {
   ROOT = "projects",
   FORMAT = 1,
+  CODE = "code",
 }
 
 local Project = {}
@@ -49,6 +52,11 @@ local function validate(data, slug)
   data.name = type(data.name) == "string" and data.name ~= "" and data.name or slug
   data.created = tonumber(data.created) or os.time()
   data.modified = tonumber(data.modified) or data.created
+  local g = type(data.game) == "table" and data.game or {}
+  g.width = math.max(32, math.min(1920, math.floor(tonumber(g.width) or 320)))
+  g.height = math.max(32, math.min(1080, math.floor(tonumber(g.height) or 180)))
+  data.game = g
+  if type(data.objects) ~= "table" then data.objects = {} end
   return data
 end
 
@@ -62,8 +70,10 @@ function project.create(name)
   if name == "" then name = "My game" end
   local slug = unique_slug(project.slugify(name))
   local now = os.time()
-  local p = wrap(slug, { format = project.FORMAT, name = name, created = now, modified = now })
+  local p = wrap(slug, validate({ format = project.FORMAT, name = name, created = now, modified = now }, slug))
   local ok, err = p:save()
+  if not ok then return nil, err end
+  ok, err = p:add_starter()
   if not ok then return nil, err end
   return p
 end
@@ -78,7 +88,10 @@ function project.open(slug)
   if not data then return nil, "couldn't read it (" .. tostring(err) .. ")" end
   data, err = validate(data, slug)
   if not data then return nil, err end
-  return wrap(slug, data)
+  local p = wrap(slug, data)
+  -- Projects from before games had code get the starter game.
+  if not fs.getInfo(project.path(slug, project.CODE), "directory") then p:add_starter() end
+  return p
 end
 
 -- Every project, most recently changed first: { slug, name, modified }.
@@ -141,6 +154,72 @@ function Project:rename(name)
 end
 
 function Project:is_dirty() return self.history:is_dirty() end
+
+-- ------------------------------------------------------------------ code ---
+
+function project.valid_name(name)
+  return type(name) == "string" and name:match("^[%a_][%w_]*$") ~= nil and #name <= 40
+end
+
+function Project:code_path(name)
+  return project.path(self.slug, project.CODE .. "/" .. name .. ".lua")
+end
+
+function Project:add_starter()
+  for _, name in ipairs(starter.order) do
+    local ok, err = self:write_code(name, starter.files[name])
+    if not ok then return nil, err end
+  end
+  self.data.objects = { unpack(starter.order) }
+  return self:save()
+end
+
+function Project:write_code(name, text)
+  if not project.valid_name(name) then return nil, "names can only have letters, numbers and _" end
+  return files.write(self:code_path(name), text)
+end
+
+function Project:read_code(name)
+  return files.read(self:code_path(name))
+end
+
+-- The names of all objects with code: the saved order first, then any others.
+function Project:object_names()
+  local dir = project.path(self.slug, project.CODE)
+  local on_disk = {}
+  for _, f in ipairs(fs.getDirectoryItems(dir)) do
+    local name = f:match("^(.+)%.lua$")
+    if name and project.valid_name(name) then on_disk[name] = true end
+  end
+  local out, seen = {}, {}
+  for _, name in ipairs(self.data.objects) do
+    if on_disk[name] and not seen[name] then out[#out + 1] = name seen[name] = true end
+  end
+  local rest = {}
+  for name in pairs(on_disk) do if not seen[name] then rest[#rest + 1] = name end end
+  table.sort(rest)
+  for _, name in ipairs(rest) do out[#out + 1] = name end
+  return out
+end
+
+-- Every object's code, ready for the engine: { { name, text }, ... }
+function Project:sources()
+  local out = {}
+  for _, name in ipairs(self:object_names()) do
+    out[#out + 1] = { name = name, text = self:read_code(name) or "" }
+  end
+  return out
+end
+
+-- Changes whenever a code file changes on disk (for live updates).
+function Project:code_stamp()
+  local parts = {}
+  for _, name in ipairs(self:object_names()) do
+    local info = fs.getInfo(self:code_path(name))
+    parts[#parts + 1] = name .. "=" .. (info and ((info.modtime or 0) .. "/" .. (info.size or 0)) or "-")
+  end
+  return table.concat(parts, ";")
+end
 
 -- The project's folder on disk, for "Show in folder".
 function Project:disk_path()

@@ -7,7 +7,8 @@ LuNooka is a cozy, code-first 2D game maker built on LÖVE 11.5 (LuaJIT). The ap
 - `src/` is the LÖVE app root (`love src` runs it, `love src --test` runs the tests).
 - `src/ui/` is LuNooka's own immediate-mode UI toolkit (`require("ui")`); `src/ui/theme.lua` holds colours, fonts and sizes.
 - `src/app/` is the editor: `app.lua` (shell), `commands.lua` (every action, shared by menus, shortcuts and the command palette), `pages/` (one file per page).
-- `src/core/` holds things that aren't UI: projects, undo history.
+- `src/core/` holds things that aren't UI: projects, undo history, the starter game.
+- `src/engine/` runs games: `world.lua` (things, events, physics, the game API), `abilities.lua` (`use(...)`), `sandbox.lua` (safe, guarded game code), `errors.lua` (plain-words errors). It never touches editor UI.
 - `src/util/` holds small helpers (serialising, settings, files).
 - `src/tests/` holds the tests. `tools/build.sh` makes the builds; CI runs both.
 

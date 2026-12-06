@@ -33,6 +33,39 @@ return function(ui)
   draw.play = function() poly("fill", 4.5, 2.5, 13.5, 8, 4.5, 13.5) end
   draw.pause = function() box("fill", 4, 3, 3, 10, 1) box("fill", 9, 3, 3, 10, 1) end
   draw.stop = function() box("fill", 3.5, 3.5, 9, 9, 1.5) end
+  draw.restart = function() -- a circling arrow
+    local pts = {}
+    for i = 0, 20 do
+      local t = math.rad(-60 + i * 13.5)
+      pts[#pts + 1], pts[#pts + 2] = 8 + math.cos(t) * 5.5, 8 + math.sin(t) * 5.5
+    end
+    line(unpack(pts))
+    poly("fill", 13.2, 1.8, 13.6, 6.6, 9, 5.4)
+  end
+  draw.step = function() poly("fill", 3, 2.5, 10.5, 8, 3, 13.5) box("fill", 11, 3, 2.5, 10, 1) end
+  draw.volume = function()
+    poly("fill", 2, 6, 5, 6, 9, 2.5, 9, 13.5, 5, 10, 2, 10)
+    line(11.5, 5.5, 12.5, 8, 11.5, 10.5)
+  end
+  draw.mute = function()
+    poly("fill", 2, 6, 5, 6, 9, 2.5, 9, 13.5, 5, 10, 2, 10)
+    line(11, 6, 15, 10)
+    line(15, 6, 11, 10)
+  end
+  draw.bug = function()
+    box("line", 5, 5, 6, 8.5, 3)
+    line(8, 5, 8, 13.5)
+    line(5, 8, 2, 7)
+    line(11, 8, 14, 7)
+    line(5, 11, 2, 12.5)
+    line(11, 11, 14, 12.5)
+    line(6, 5, 5, 2.5)
+    line(10, 5, 11, 2.5)
+  end
+  draw.eye = function()
+    poly("line", 1.5, 8, 4, 4.5, 8, 3.5, 12, 4.5, 14.5, 8, 12, 11.5, 8, 12.5, 4, 11.5)
+    circle("fill", 8, 8, 2.2)
+  end
   draw.code = function()
     line(5.5, 4, 1.5, 8, 5.5, 12)
     line(10.5, 4, 14.5, 8, 10.5, 12)
