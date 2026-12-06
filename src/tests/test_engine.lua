@@ -78,7 +78,7 @@ return {
   spawn_destroy_find = function()
     local w = make({
       Game = 'function create() for i = 1, 3 do spawn("Coin", i * 20, 10) end end\n' ..
-        'function update() if frame == 2 then find("Coin").destroy() end end',
+        'function update() if ticks == 2 then find("Coin").destroy() end end',
       Coin = '',
     })
     equal(w.api.count("Coin"), 3)
@@ -169,7 +169,7 @@ return {
 
   live_changes_update_values_the_code_sets = function()
     local w = make({ Game = 'function create() spawn("Box", 0, 0) end',
-      Box = 'color = "orange"\nsize = 10\nfunction update() if frame == 2 then size = 99 end end' })
+      Box = 'color = "orange"\nsize = 10\nfunction update() if ticks == 2 then size = 99 end end' })
     run(w, 3)
     w:reload({ { name = "Game", text = 'function create() spawn("Box", 0, 0) end' },
       { name = "Box", text = 'color = "mint"\nsize = 20\nlives = 3' } })

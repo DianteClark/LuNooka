@@ -41,6 +41,7 @@ end
 local function new_world(p)
   local w = world.new({
     sources = p:sources(),
+    sprites = p:sprites(),
     width = p.data.game.width,
     height = p.data.game.height,
     on_print = function(text, from) message(text, "print", from) end,
@@ -137,6 +138,11 @@ function play.code_saved(app, quietly)
   play.ensure(app)
   S.stamp = app.project:code_stamp()
   if not quietly then play.reload(app) end
+end
+
+-- The Art page saved a sprite: the running game gets the new pictures.
+function play.art_saved(app)
+  if S.world and app.project then S.world:set_sprites(app.project:sprites()) end
 end
 
 -- The mistake that stopped the game, if any: { title, text, object, line }.

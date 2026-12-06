@@ -27,9 +27,7 @@ local pages = {
   home = require("app.pages.home"),
   play = require("app.pages.play"),
   code = require("app.pages.code"),
-  art = coming({ id = "art", title = "Art", icon = "art",
-    blurb = "Draw sprites and animations, pixel by pixel.",
-    points = { "Layers, frames and onion skin", "Draw the hitbox along with the sprite", "Palettes you can swap" } }),
+  art = require("app.pages.art"),
   map = coming({ id = "map", title = "Map", icon = "map",
     blurb = "Paint your levels and place things in them.",
     points = { "Tile stamps and auto-tiling", "Solid, one-way, ladder and water tiles", "Drop objects right onto the map" } }),
@@ -63,7 +61,10 @@ end
 -- Runs `after` once the current project's changes are saved or let go.
 -- (Code saves itself, so it's just saved now.)
 local function settle(after)
-  if app.project then pages.code.save_all(app) end
+  if app.project then
+    pages.code.save_all(app)
+    pages.art.save_all(app)
+  end
   if app.project and app.project:is_dirty() then
     app.pending = { after = after }
   else
@@ -105,6 +106,7 @@ function app.save()
   local p = app.project
   if not p then return false end
   pages.code.save_all(app)
+  pages.art.save_all(app)
   local ok, err = p:save()
   if ok then app.toast("Saved", "success")
   else app.toast("Couldn't save: " .. tostring(err), "danger") end
@@ -147,6 +149,7 @@ function app.go(page)
     app.toast("Open or make a game first", "warning")
     return
   end
+  if app.page ~= page then ui.focus = nil end -- the keyboard goes with you
   app.page = page
   if page ~= "home" then settings.set("last_page", page) end
 end
@@ -176,16 +179,18 @@ local function register_commands()
   add({ id = "file.quit", group = "File", label = "Quit", keys = "ctrl+q", run = function() love.event.quit() end })
 
   add({ id = "edit.undo", group = "Edit", label = "Undo", keys = "ctrl+z",
-    enabled = function() return app.page == "code" or (app.project and app.project.history:can_undo()) end,
+    enabled = function() return app.page == "code" or app.page == "art" or (app.project and app.project.history:can_undo()) end,
     run = function()
       if app.page == "code" then pages.code.undo() return end
+      if app.page == "art" then pages.art.undo(app) return end
       local label = app.project.history:undo()
       if label then app.toast("Undid " .. label:lower(), "info") end
     end })
   add({ id = "edit.redo", group = "Edit", label = "Redo", keys = "ctrl+y",
-    enabled = function() return app.page == "code" or (app.project and app.project.history:can_redo()) end,
+    enabled = function() return app.page == "code" or app.page == "art" or (app.project and app.project.history:can_redo()) end,
     run = function()
       if app.page == "code" then pages.code.redo() return end
+      if app.page == "art" then pages.art.redo(app) return end
       local label = app.project.history:redo()
       if label then app.toast("Redid " .. label:lower(), "info") end
     end })
@@ -242,6 +247,26 @@ local function register_commands()
     settings.set("code_size", math.max(10, (settings.get("code_size") or 15) - 1))
   end })
 
+  local function on_art() return app.project ~= nil and app.page == "art" end
+  add({ id = "art.new", group = "Art", label = "New sprite…", enabled = has_project, run = function()
+    app.go("art")
+    pages.art.new_sprite()
+  end })
+  for _, t in ipairs(pages.art.TOOLS) do
+    add({ id = "art.tool." .. t.id, group = "Art", label = t.label .. " tool", keys = t.key, enabled = on_art,
+      run = function() pages.art.set_tool(t.id) end })
+  end
+  add({ id = "art.swap", group = "Art", label = "Swap the two colours", keys = "x", enabled = on_art, run = pages.art.swap_colors })
+  add({ id = "art.prev", group = "Art", label = "Frame before", keys = ",", enabled = on_art, run = function() pages.art.step_frame(app, -1) end })
+  add({ id = "art.next", group = "Art", label = "Frame after", keys = ".", enabled = on_art, run = function() pages.art.step_frame(app, 1) end })
+  add({ id = "art.play", group = "Art", label = "Play the animation", keys = "return", enabled = on_art, run = pages.art.toggle_play })
+  add({ id = "art.zoomin", group = "Art", label = "Zoom in", keys = "=", enabled = on_art, run = function() pages.art.zoom_by(1) end })
+  add({ id = "art.zoomout", group = "Art", label = "Zoom out", keys = "-", enabled = on_art, run = function() pages.art.zoom_by(-1) end })
+  for _, t in ipairs({ { "mirror", "Mirror drawing", "shift+m" }, { "grid", "Pixel grid", "shift+g" }, { "onion", "Onion skin", "shift+o" } }) do
+    add({ id = "art." .. t[1], group = "Art", label = t[2], keys = t[3], enabled = on_art,
+      checked = function() return pages.art.is_on(t[1]) end, run = function() pages.art.toggle(t[1]) end })
+  end
+
   add({ id = "game.restart", group = "Game", label = "Restart the game", keys = "f5", enabled = has_project,
     run = function()
       if app.page ~= "play" then app.go("play") else pages.play.restart(app) end
@@ -283,6 +308,9 @@ local function menus()
     { "View", view },
     { "Code", { item("code.new"), { separator = true }, item("code.find"), item("code.search"), item("code.line"),
       { separator = true }, item("code.view"), item("code.bigger"), item("code.smaller") } },
+    { "Art", { item("art.new"), { separator = true }, item("art.tool.pencil"), item("art.tool.eraser"), item("art.tool.fill"),
+      item("art.tool.picker"), item("art.tool.hitbox"), { separator = true }, item("art.mirror"), item("art.grid"),
+      item("art.onion"), { separator = true }, item("art.play"), item("art.prev"), item("art.next") } },
     { "Game", { item("game.restart"), item("game.pause"), item("game.step"), { separator = true }, item("game.mute") } },
     { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
   }
@@ -534,6 +562,7 @@ local settings_timer = 0
 function app.update(dt)
   toast.update(dt)
   pages.code.update(dt, app)
+  pages.art.update(dt, app)
   pages.play.update(dt, app)
   settings_timer = settings_timer + dt
   if settings_timer > 2 then
@@ -615,7 +644,10 @@ function app.resize() window.remember() end
 function app.focus() end
 
 function app.quit()
-  if app.project then pages.code.save_all(app) end
+  if app.project then
+    pages.code.save_all(app)
+    pages.art.save_all(app)
+  end
   window.remember()
   settings.save()
   if app.project and app.project:is_dirty() then

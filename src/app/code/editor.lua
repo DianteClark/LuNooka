@@ -296,7 +296,8 @@ end
 
 function Editor:ctx_for(ctx, l)
   ctx = ctx or {}
-  local out = { objects = ctx.objects, game_fields = ctx.game_fields, state = self.cache.states[l] or "", events_used = {} }
+  local out = { objects = ctx.objects, game_fields = ctx.game_fields, sprites = ctx.sprites, anims = ctx.anims,
+    state = self.cache.states[l] or "", events_used = {} }
   for _, o in ipairs(assist.outline(self.buf.lines)) do out.events_used[o.name] = true end
   return out
 end

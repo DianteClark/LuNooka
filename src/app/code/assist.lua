@@ -98,6 +98,10 @@ local function choice_items(kind, ctx)
     for _, n in ipairs(ctx.objects or {}) do
       if n ~= "Game" then list[#list + 1] = { label = n, insert = n, kind = "choice", detail = "object" } end
     end
+  elseif kind == "sprite" or kind == "anim" then
+    for _, n in ipairs((kind == "sprite" and ctx.sprites or ctx.anims) or {}) do
+      list[#list + 1] = { label = n, insert = n, kind = "choice", detail = kind == "sprite" and "sprite" or "animation" }
+    end
   else
     for _, n in ipairs(docs.CHOICES[kind] or {}) do
       list[#list + 1] = { label = n, insert = n, kind = "choice", detail = kind, about = docs.choice_about(kind, n),

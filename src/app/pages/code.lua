@@ -53,6 +53,15 @@ reset()
 local function refresh_objects(app)
   S.objects = app.project:object_names()
   S.ctx.objects = S.objects
+  S.ctx.sprites = app.project:sprite_names()
+  local anims, seen = {}, {}
+  for _, meta in pairs(app.project:sprite_metas()) do
+    for _, a in ipairs(meta.animations or {}) do
+      if not seen[a.name] then seen[a.name] = true anims[#anims + 1] = a.name end
+    end
+  end
+  table.sort(anims)
+  S.ctx.anims = anims
   S.ctx.game_fields = assist.game_fields(code.sources(app))
 end
 
