@@ -7,7 +7,15 @@ one place.
 LuNooka is at the very start: the app shell is in place, and the six pages
 (Play, Code, Art, Map, Sound, Share) are on their way.
 
-## Run it
+## Download
+
+The newest build, updated after every change:
+
+- [Windows](https://github.com/DianteClark/LuNooka/releases/latest/download/LuNooka-windows.zip): unzip, open `LuNooka.exe`
+- [Mac](https://github.com/DianteClark/LuNooka/releases/latest/download/LuNooka-mac.zip): unzip, right-click `LuNooka.app` → Open
+- [Linux](https://github.com/DianteClark/LuNooka/releases/latest/download/LuNooka-linux.AppImage): make it runnable, then open it
+
+## Run it from the code
 
 Install [LÖVE 11.5](https://love2d.org), then from this folder:
 
@@ -22,7 +30,7 @@ love src --test   # run the tests
 tools/build.sh all   # Windows, macOS, Linux and web, into build/
 ```
 
-Pushing a `v*` tag builds everything and attaches it to a GitHub release.
+Every push to `main` refreshes the **Latest** release. A `v*` tag makes a numbered release too.
 
 ## Licence
 

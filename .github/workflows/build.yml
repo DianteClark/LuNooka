@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -36,7 +40,41 @@ jobs:
             build/*.love
             build/*.zip
             build/*.AppImage
-      - name: Release
+      # Every update to main refreshes one release, "Latest", with the same
+      # file names each time, so download links never change.
+      - name: Name the downloads
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir dist
+          cp build/LuNooka.love                 dist/LuNooka.love
+          cp build/LuNooka-*-windows.zip        dist/LuNooka-windows.zip
+          cp build/LuNooka-*-macos.zip          dist/LuNooka-mac.zip
+          cp build/LuNooka-*-x86_64.AppImage    dist/LuNooka-linux.AppImage
+          cp build/LuNooka-*-web.zip            dist/LuNooka-web.zip
+      - name: Move the "latest" tag to this commit
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin refs/tags/latest
+      - name: Update the Latest release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: LuNooka (latest)
+          make_latest: true
+          files: dist/*
+          body: |
+            The newest LuNooka, rebuilt automatically after every update.
+
+            **Windows:** download LuNooka-windows.zip, unzip it and open LuNooka.exe. If Windows warns you, click More info, then Run anyway.
+            **Mac:** download LuNooka-mac.zip, unzip it, then right-click LuNooka.app and choose Open the first time.
+            **Linux:** download LuNooka-linux.AppImage, make it runnable (Properties, or chmod +x) and open it.
+
+            Built from ${{ github.sha }}.
+
+      # Numbered versions you make by hand (tags like v0.2.0) keep their own release.
+      - name: Numbered release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
