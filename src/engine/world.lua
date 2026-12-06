@@ -33,6 +33,7 @@ world.FIELDS = { "x", "y", "w", "h", "vx", "vy", "color", "shape", "solid", "gho
   "layer", "angle", "scale", "alpha", "flip", "on_floor", "on_wall", "on_ceiling" }
 
 local DEFAULT_COLORS = { "coral", "sky", "yellow", "mint", "lavender", "orange", "pink", "teal" }
+world.DEFAULT_COLORS = DEFAULT_COLORS
 
 -- ---------------------------------------------------------------- things ---
 
@@ -132,6 +133,7 @@ function World:load(sources)
     self.defs, self.order, self.names = {}, {}, { [world.GAME] = true }
     self.broken = true
     self:fail(err)
+    self:start() -- an empty world, so everything that looks at it still works
     return false
   end
   self.broken = false

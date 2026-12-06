@@ -26,10 +26,7 @@ local coming = require("app.pages.coming")
 local pages = {
   home = require("app.pages.home"),
   play = require("app.pages.play"),
-  code = coming({ id = "code", title = "Code", icon = "code",
-    blurb = "Where your objects come to life.",
-    points = { "Colourful, friendly code with suggestions as you type", "Mistakes explained in plain words",
-      "Drag numbers and watch the game change" } }),
+  code = require("app.pages.code"),
   art = coming({ id = "art", title = "Art", icon = "art",
     blurb = "Draw sprites and animations, pixel by pixel.",
     points = { "Layers, frames and onion skin", "Draw the hitbox along with the sprite", "Palettes you can swap" } }),
@@ -64,7 +61,9 @@ local function set_title()
 end
 
 -- Runs `after` once the current project's changes are saved or let go.
+-- (Code saves itself, so it's just saved now.)
 local function settle(after)
+  if app.project then pages.code.save_all(app) end
   if app.project and app.project:is_dirty() then
     app.pending = { after = after }
   else
@@ -105,6 +104,7 @@ end
 function app.save()
   local p = app.project
   if not p then return false end
+  pages.code.save_all(app)
   local ok, err = p:save()
   if ok then app.toast("Saved", "success")
   else app.toast("Couldn't save: " .. tostring(err), "danger") end
@@ -176,14 +176,16 @@ local function register_commands()
   add({ id = "file.quit", group = "File", label = "Quit", keys = "ctrl+q", run = function() love.event.quit() end })
 
   add({ id = "edit.undo", group = "Edit", label = "Undo", keys = "ctrl+z",
-    enabled = function() return app.project and app.project.history:can_undo() end,
+    enabled = function() return app.page == "code" or (app.project and app.project.history:can_undo()) end,
     run = function()
+      if app.page == "code" then pages.code.undo() return end
       local label = app.project.history:undo()
       if label then app.toast("Undid " .. label:lower(), "info") end
     end })
   add({ id = "edit.redo", group = "Edit", label = "Redo", keys = "ctrl+y",
-    enabled = function() return app.project and app.project.history:can_redo() end,
+    enabled = function() return app.page == "code" or (app.project and app.project.history:can_redo()) end,
     run = function()
+      if app.page == "code" then pages.code.redo() return end
       local label = app.project.history:redo()
       if label then app.toast("Redid " .. label:lower(), "info") end
     end })
@@ -218,6 +220,27 @@ local function register_commands()
         settings.set("theme", name)
       end })
   end
+
+  local function on_code() return app.project ~= nil and app.page == "code" end
+  add({ id = "code.new", group = "Code", label = "New object…", enabled = has_project, run = function()
+    app.go("code")
+    pages.code.new_object()
+  end })
+  add({ id = "code.find", group = "Code", label = "Find and replace", keys = "ctrl+f", enabled = on_code,
+    run = function() pages.code.open_find(false) end })
+  add({ id = "code.replace", keys = "ctrl+h", hidden = true, enabled = on_code, run = function() pages.code.open_find(true) end })
+  add({ id = "code.search", group = "Code", label = "Search every object", keys = "ctrl+shift+f", enabled = has_project,
+    run = function() app.go("code") pages.code.open_search() end })
+  add({ id = "code.line", group = "Code", label = "Go to line…", keys = "ctrl+g", enabled = on_code,
+    run = function() pages.code.goto_line() end })
+  add({ id = "code.view", group = "Code", label = "Show the game beside the code", enabled = has_project,
+    checked = function() return pages.code.preview_shown() end, run = function() pages.code.toggle_preview() end })
+  add({ id = "code.bigger", group = "Code", label = "Bigger code", enabled = has_project, run = function()
+    settings.set("code_size", math.min(28, (settings.get("code_size") or 15) + 1))
+  end })
+  add({ id = "code.smaller", group = "Code", label = "Smaller code", enabled = has_project, run = function()
+    settings.set("code_size", math.max(10, (settings.get("code_size") or 15) - 1))
+  end })
 
   add({ id = "game.restart", group = "Game", label = "Restart the game", keys = "f5", enabled = has_project,
     run = function()
@@ -258,6 +281,8 @@ local function menus()
       item("file.close"), { separator = true }, item("file.quit") } },
     { "Edit", { item("edit.undo"), item("edit.redo"), { separator = true }, item("edit.palette"), item("edit.settings") } },
     { "View", view },
+    { "Code", { item("code.new"), { separator = true }, item("code.find"), item("code.search"), item("code.line"),
+      { separator = true }, item("code.view"), item("code.bigger"), item("code.smaller") } },
     { "Game", { item("game.restart"), item("game.pause"), item("game.step"), { separator = true }, item("game.mute") } },
     { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
   }
@@ -508,6 +533,7 @@ end
 local settings_timer = 0
 function app.update(dt)
   toast.update(dt)
+  pages.code.update(dt, app)
   pages.play.update(dt, app)
   settings_timer = settings_timer + dt
   if settings_timer > 2 then
@@ -561,7 +587,7 @@ function app.keypressed(key)
   }
   -- While the game has the keyboard, keys are for the game (except
   -- shortcuts with Ctrl, the F keys, and Esc, which lets go).
-  if app.page == "play" and pages.play.focused and not ui.modal_open and not ui.menu_open() then
+  if (app.page == "play" or app.page == "code") and pages.play.focused and not ui.modal_open and not ui.menu_open() then
     if key == "escape" then
       ui.focus = nil
       return
@@ -589,6 +615,7 @@ function app.resize() window.remember() end
 function app.focus() end
 
 function app.quit()
+  if app.project then pages.code.save_all(app) end
   window.remember()
   settings.save()
   if app.project and app.project:is_dirty() then

@@ -60,6 +60,37 @@ return {
     cleanup()
   end,
 
+  objects_can_be_added_renamed_and_deleted = function()
+    local p = make("Test Objects")
+    assert(p:add_object("Coin", "w = 8"))
+    local ok, err = p:add_object("Coin", "")
+    equal(ok, nil, "no two objects with one name")
+    check(err:find("already"), err)
+    equal(p:add_object("my coin", ""), nil, "names have no spaces")
+    assert(p:rename_object("Coin", "Gem"))
+    equal(p:read_code("Gem"), "w = 8")
+    equal(p:has_object("Coin"), false)
+    equal(p:rename_object("Game", "Main"), nil, "the Game keeps its name")
+    assert(p:delete_object("Gem"))
+    equal(p:has_object("Gem"), false)
+    cleanup()
+  end,
+
+  every_template_runs = function()
+    local templates = require("core.templates")
+    local world = require("engine.world")
+    for _, kind in ipairs(templates.order) do
+      local w = world.new({ sources = {
+        { name = "Game", text = 'function create() spawn("Thing", 50, 50) spawn("Player", 10, 10) end' },
+        { name = "Thing", text = templates.make(kind, "Thing") },
+        { name = "Player", text = "" },
+      } })
+      w.muted = true
+      for _ = 1, 30 do w:step() end
+      check(not w.error, kind .. ": " .. (w.error and w.error.raw or ""))
+    end
+  end,
+
   newer_files_are_refused = function()
     local p = make("Test Future")
     p.data.format = 999

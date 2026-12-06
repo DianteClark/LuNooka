@@ -8,6 +8,8 @@ local settings = { file = "settings.lua" }
 local DEFAULTS = {
   theme = "night",
   zoom = 1,
+  code_size = 15,
+  code_preview = true,
 }
 
 local data
