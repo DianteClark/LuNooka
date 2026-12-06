@@ -600,7 +600,7 @@ local function right_panel(r, app, m)
   ui.label("Things to place", { font = theme.fonts.label, color = c.text_muted })
   local rh = math.floor(28 * theme.zoom)
   for _, name in ipairs(app.project:object_names()) do
-    if name ~= "Game" then
+    if name ~= "Game" and name ~= "Tests" then
       local row = ui.next(rh)
       local hovered, _, clicked = ui.interact(ui.id("mobj:" .. name), row)
       local sel = S.object == name

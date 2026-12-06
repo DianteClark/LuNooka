@@ -91,6 +91,16 @@ return {
     end
   end,
 
+  jams_count_down = function()
+    local jam = require("core.jam")
+    local j = jam.new("Bubbles", 3600, 1000)
+    equal(jam.left(j, 1000 + 1800), 1800)
+    equal(jam.left(j, 99999), 0)
+    equal(jam.clock(5400), "1:30:00")
+    equal(jam.clock(90), "1:30")
+    check(jam.pick(function() return 0 end, jam.THEMES[1]) ~= jam.THEMES[1], "a different theme")
+  end,
+
   newer_files_are_refused = function()
     local p = make("Test Future")
     p.data.format = 999

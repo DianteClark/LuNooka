@@ -731,6 +731,78 @@ local function inspector(r, app)
   ui.end_scroll()
 end
 
+-- ------------------------------------------------------------------ tests ---
+
+function play.run_tests(app)
+  local p = app.project
+  if not p then return end
+  require("app.pages.code").save_all(app)
+  local tests = p:tests_source()
+  if not tests then
+    S.tests = { missing = true }
+    S.side_tab = 3
+    return
+  end
+  local results, err = require("engine.checks").run({ sources = p:sources(), tests = tests, sprites = p:sprites(),
+    maps = p:maps(), sounds = p:sounds(), start_map = p:start_map(), width = p.data.game.width, height = p.data.game.height })
+  S.tests = { results = results, error = err, when = os.time() }
+  S.side_tab = 3
+  local failed = 0
+  for _, r in ipairs(results or {}) do if not r.ok then failed = failed + 1 end end
+  if err then app.toast("The Tests file has a mistake", "danger")
+  elseif failed == 0 then app.toast("All " .. #results .. " tests passed!", "success")
+  else app.toast(failed .. " of " .. #results .. " tests failed", "warning") end
+end
+
+local function tests_panel(r, app)
+  local c, m = theme.colors, theme.m
+  local t = S.tests
+  ui.begin_layout(r, { gap = 6 })
+  if ui.button("Run the tests", { icon = "check", variant = "primary", color = c.mint, id = "tests:run",
+    tooltip = "Each test plays a fresh copy of the game, very fast (F8)" }) then play.run_tests(app) end
+  if not app.project:tests_source() then
+    ui.paragraph("Tests are little checks that your game works, so changes don't break it. They live in a Tests file.",
+      { color = c.text_muted })
+    if ui.button("Make a Tests file", { icon = "plus", id = "tests:make" }) then
+      app.project:add_object("Tests", require("engine.checks").STARTER)
+      require("app.pages.code").open(app, "Tests")
+    end
+    ui.end_layout()
+    return
+  end
+  if not t then
+    ui.paragraph("Press Run to check your game.", { color = c.text_faint })
+  elseif t.error then
+    ui.label("The Tests file has a mistake", { color = c.danger })
+    ui.paragraph(t.error.title .. ". " .. (t.error.text or ""), { color = c.text_muted, font = theme.fonts.small })
+    if ui.button("Show me", { icon = "code", id = "tests:err" }) then require("app.pages.code").open(app, "Tests", t.error.line) end
+  elseif t.results then
+    local passed = 0
+    for _, res in ipairs(t.results) do if res.ok then passed = passed + 1 end end
+    ui.label(passed .. " of " .. #t.results .. " passed", { font = theme.fonts.label,
+      color = passed == #t.results and c.success or c.warning })
+    for i, res in ipairs(t.results) do
+      local f = theme.fonts.small
+      local _, lines = f:getWrap(res.message or "", r.w - 30)
+      local row = ui.next(f:getHeight() * (1 + (res.ok and 0 or #lines)) + 12)
+      local hovered, _, clicked = ui.interact(ui.id("test:" .. i), row)
+      if hovered then ui.draw_rect(row, c.surface_hover, 4) ui.set_cursor("hand") ui.tooltip("Show this test in the code") end
+      ui.icon(res.ok and "check" or "close", row.x + 10, row.y + 6 + f:getHeight() / 2, 12, res.ok and c.success or c.danger)
+      ui.draw_text(res.name, rect.new(row.x + 24, row.y + 4, row.w - 28, f:getHeight() + 2), theme.fonts.body, c.text, "left")
+      if not res.ok then
+        lg.setFont(f)
+        lg.setColor(c.text_muted)
+        for k, line in ipairs(lines) do lg.print(line, row.x + 24, row.y + 6 + k * f:getHeight()) end
+      end
+      if clicked then
+        local where = (not res.ok and res.object and res.object ~= "Tests") and res.object or "Tests"
+        require("app.pages.code").open(app, where, res.line)
+      end
+    end
+  end
+  ui.end_layout()
+end
+
 local function messages_panel(r)
   local c, m = theme.colors, theme.m
   if #S.messages == 0 then
@@ -769,14 +841,16 @@ local function side_panel(r, app)
   local inner = rect.inset(r, m.pad)
   local tabs = rect.cut_top(inner, m.row)
   rect.cut_top(inner, m.gap)
-  local labels = { "Look inside", "Messages" .. (S.unread > 0 and (" (" .. S.unread .. ")") or "") }
+  local labels = { "Look inside", "Messages" .. (S.unread > 0 and (" (" .. S.unread .. ")") or ""), "Tests" }
   local sel, changed = ui.tabs("play:side", labels, S.side_tab, { rect = tabs, color = theme.page_color("play") })
   if changed then
     S.side_tab = sel
     if sel == 2 then S.unread, S.scroll_down = 0, true end
   end
   ui.push_clip(inner)
-  if S.side_tab == 1 then inspector(inner, app) else messages_panel(inner) end
+  if S.side_tab == 1 then inspector(inner, app)
+  elseif S.side_tab == 2 then messages_panel(inner)
+  else tests_panel(inner, app) end
   ui.pop_clip()
 end
 

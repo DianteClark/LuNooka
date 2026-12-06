@@ -80,12 +80,16 @@ function app.open_project(slug)
   end)
 end
 
-function app.new_project(name)
+function app.new_project(name, extra)
   settle(function()
     local p, err = project.create(name)
     if not p then
       app.toast("Couldn't make it: " .. tostring(err), "danger")
       return
+    end
+    if extra and extra.jam then
+      p.data.jam = extra.jam
+      p:save()
     end
     app.project = p
     settings.set("last_project", p.slug)
@@ -320,6 +324,8 @@ local function register_commands()
     run = function() app.go("play") pages.play.toggle_pause() end })
   add({ id = "game.step", group = "Game", label = "Go forward one frame", keys = "f7", enabled = has_project,
     run = function() app.go("play") pages.play.step_once() end })
+  add({ id = "game.tests", group = "Game", label = "Run the tests", keys = "f8", enabled = has_project,
+    run = function() app.go("play") pages.play.run_tests(app) end })
   add({ id = "game.back", group = "Game", label = "Rewind a moment", keys = "[", enabled = has_project,
     run = function() app.go("play") pages.play.step_back(5) end })
   add({ id = "game.forward", group = "Game", label = "Forward a moment", keys = "]", enabled = has_project,
@@ -364,7 +370,7 @@ local function menus()
       item("map.tool.place"), item("map.tool.select"), { separator = true }, item("map.behind"), item("map.ground"),
       { separator = true }, item("map.grid"), item("map.screen"), item("map.heat") } },
     { "Sound", { item("sound.effect"), item("sound.song"), { separator = true }, item("sound.play") } },
-    { "Game", { item("game.restart"), item("game.pause"), item("game.step"), item("game.back"), item("game.forward"), { separator = true }, item("game.mute") } },
+    { "Game", { item("game.restart"), item("game.pause"), item("game.step"), item("game.back"), item("game.forward"), { separator = true }, item("game.tests"), { separator = true }, item("game.mute") } },
     { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
   }
 end
@@ -417,6 +423,23 @@ local function top_bar(r)
       if app.page == "play" then pages.play.restart(app) else app.go("play") end
     end
     rect.cut_right(inner, m.pad)
+    -- The jam clock and theme.
+    local jm = app.project.data.jam
+    local left = jm and not jm.done and require("core.jam").left(jm)
+    if left then
+      local jtext = jm.theme .. "   " .. require("core.jam").clock(left)
+      local jf = theme.fonts.label
+      local jw = jf:getWidth(jtext) + 34
+      local jr = rect.cut_right(inner, jw)
+      rect.cut_right(inner, m.pad)
+      local pill = rect.new(jr.x, jr.y + (jr.h - m.row) / 2, jr.w, m.row)
+      ui.draw_rect(pill, theme.alpha(left < 600 and c.coral or c.sunflower, 0.18), pill.h / 2)
+      ui.icon("sparkle", pill.x + 14, pill.y + pill.h / 2, 13, left < 600 and c.coral or c.sunflower)
+      ui.draw_text(jtext, rect.new(pill.x + 26, pill.y, pill.w - 30, pill.h), jf, c.text, "left")
+      ui.interact("top:jam", pill)
+      ui.tooltip("Jam: make a game about \"" .. jm.theme .. "\" before the clock runs out")
+      if left == 0 and not app.jam_done_shown then app.jam_done_shown = app.project.slug end
+    end
     local dirty = app.project:is_dirty()
     local name = app.project.data.name
     local nf = theme.fonts.label
@@ -566,6 +589,33 @@ local function draw_about()
   end)
 end
 
+-- The jam's time is up: well done!
+local function draw_jam_done()
+  if not (app.project and app.jam_done_shown == app.project.slug) then return end
+  local jm = app.project.data.jam
+  local open = ui.modal("jam_done", true, { title = "Time's up!", width = 460, height = 230 }, function(r, close)
+    ui.begin_layout(r)
+    ui.paragraph("You made a game about \"" .. (jm and jm.theme or "") .. "\". Whatever state it's in, that's something to be proud of.")
+    ui.space(theme.m.pad)
+    local cols = ui.row({ 1, "130", "130" })
+    local function finish()
+      close()
+      app.jam_done_shown = nil
+      if jm then jm.done = true app.project:save() end
+    end
+    if ui.button("Keep going", { rect = cols[2], id = "jam:keep" }) then finish() end
+    if ui.button("Share it", { rect = cols[3], variant = "primary", icon = "share", id = "jam:share" }) then
+      finish()
+      app.go("share")
+    end
+    ui.end_layout()
+  end)
+  if not open and app.jam_done_shown then
+    app.jam_done_shown = nil
+    if jm then jm.done = true app.project:save() end
+  end
+end
+
 -- "You have unsaved changes": Save, Don't save, Cancel.
 local function draw_pending()
   local pend = app.pending
@@ -648,6 +698,7 @@ function app.draw()
   draw_about()
   draw_palette()
   draw_pending()
+  draw_jam_done()
   ui.menus_frame()
   ui.overlay(function() toast.draw(ui, status.y - m.gap) end)
   ui.end_frame()

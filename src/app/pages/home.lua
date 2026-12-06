@@ -35,6 +35,12 @@ function home.new_game()
   dialog = { kind = "new", name = "", fresh = true }
 end
 
+-- A jam: a game made in a set time, on a surprise theme.
+function home.new_jam()
+  local jam = require("core.jam")
+  dialog = { kind = "jam", name = "", length = 1, theme = jam.pick(love.math.random), fresh = true }
+end
+
 local function card(app, p, r, i)
   local c, m = theme.colors, theme.m
   local hovered, _, clicked = ui.interact("home:card" .. i, r)
@@ -88,9 +94,13 @@ function home.draw(r, app)
     ui.paragraph("LuNooka is a cozy place to make 2D games. Start a new game and it opens, ready to play with.",
       { align = "center" })
     ui.space(m.pad)
-    local cols = ui.row({ 1, "220", 1 }, m.row + 10)
+    local cols = ui.row({ 1, "220", "150", 1 }, m.row + 10)
     if ui.button("New game", { rect = cols[2], variant = "primary", icon = "plus", font = theme.fonts.heading }) then
       home.new_game()
+    end
+    if ui.button("Jam", { rect = cols[3], icon = "sparkle", font = theme.fonts.heading,
+      tooltip = "Make a game in a set time, on a surprise theme" }) then
+      home.new_jam()
     end
     ui.end_layout()
   else
@@ -99,6 +109,10 @@ function home.draw(r, app)
     if ui.button("New game", { rect = rect.new(head.x + head.w - 170 * theme.zoom, head.y + (head.h - m.row - 6) / 2,
       170 * theme.zoom, m.row + 6), variant = "primary", icon = "plus", tooltip = "Start a new game (Ctrl+N)" }) then
       home.new_game()
+    end
+    if ui.button("Jam", { rect = rect.new(head.x + head.w - 290 * theme.zoom, head.y + (head.h - m.row - 6) / 2,
+      110 * theme.zoom, m.row + 6), icon = "sparkle", tooltip = "Make a game in a set time, on a surprise theme" }) then
+      home.new_jam()
     end
     rect.cut_top(body, m.gap)
     -- Cards in a grid that fits the width.
@@ -122,7 +136,46 @@ end
 
 function home.draw_dialogs(app)
   local c = theme.colors
-  if dialog.kind == "new" then
+  if dialog.kind == "jam" then
+    local jam = require("core.jam")
+    local c = theme.colors
+    local open = ui.modal("new_jam", true, { title = "Start a jam", width = 500, height = 380 }, function(r, close)
+      ui.begin_layout(r)
+      ui.label("Your theme", { font = theme.fonts.label, color = c.text_muted })
+      local row = ui.row({ 1, "120" }, theme.m.row + 12)
+      ui.draw_rect(row[1], theme.alpha(c.sunflower, 0.15), theme.m.radius)
+      ui.draw_text(dialog.theme, row[1], theme.fonts.title, c.sunflower, "center")
+      if ui.button("Another", { rect = row[2], icon = "redo", id = "jam:reroll", tooltip = "A different theme" }) then
+        dialog.theme = jam.pick(love.math.random, dialog.theme)
+      end
+      ui.space(6)
+      ui.label("How long", { font = theme.fonts.label, color = c.text_muted })
+      local lr = ui.row({ 1, 1, 1 })
+      for i, l in ipairs(jam.LENGTHS) do
+        if ui.button(l.label:gsub(" %(.*%)", ""), { rect = lr[i], id = "jam:len" .. i,
+          variant = dialog.length == i and "primary" or "default", tooltip = l.label }) then dialog.length = i end
+      end
+      ui.space(6)
+      if dialog.fresh then ui.set_focus(ui.id("name")) dialog.fresh = false end
+      local name, _, submitted = ui.text_input("name", dialog.name, { placeholder = "A name (you can change it later)", max_len = 40 })
+      dialog.name = name
+      ui.paragraph("A clock and your theme sit at the top while you make. Done is better than perfect: have fun!",
+        { color = c.text_faint, font = theme.fonts.small })
+      ui.space(4)
+      local cols = ui.row({ 1, "110", "140" })
+      if ui.button("Cancel", { rect = cols[2], id = "jam:cancel" }) then close() dialog = {} end
+      if ui.button("Start!", { rect = cols[3], variant = "primary", icon = "play", id = "jam:go" }) or submitted then
+        close()
+        local d = dialog
+        dialog = {}
+        local n = d.name:match("^%s*(.-)%s*$")
+        if n == "" then n = d.theme end
+        app.new_project(n, { jam = jam.new(d.theme, jam.LENGTHS[d.length].seconds) })
+      end
+      ui.end_layout()
+    end)
+    if not open then dialog = {} end
+  elseif dialog.kind == "new" then
     local open = ui.modal("new_game", true, { title = "New game", width = 440, height = 190 }, function(r, close)
       ui.begin_layout(r)
       if dialog.fresh then ui.set_focus(ui.id("name")) dialog.fresh = false end

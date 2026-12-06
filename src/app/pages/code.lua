@@ -185,7 +185,7 @@ end
 -- True if every object's code can be read (no typing mistakes).
 local function all_readable(app)
   for _, src in ipairs(code.sources(app)) do
-    if not sandbox.compile(src.text, src.name) then return false end
+    if src.name ~= "Tests" and not sandbox.compile(src.text, src.name) then return false end
   end
   return true
 end
@@ -454,6 +454,8 @@ local function draw_objects(r, app)
     local col = object_color(name)
     if name == "Game" then
       ui.icon("star", row.x + 14, row.y + row.h / 2, 13, c.sunflower)
+    elseif name == "Tests" then
+      ui.icon("check", row.x + 14, row.y + row.h / 2, 13, c.mint)
     else
       lg.setColor(col)
       lg.rectangle("fill", row.x + 9, row.y + row.h / 2 - 5, 10, 10, 3, 3)

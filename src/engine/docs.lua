@@ -72,6 +72,16 @@ add("function", "ask", { "question", "choices", "done" }, "Asks a question with 
   "ask(\"Want a fish?\", { \"Yes\", \"No\" }, function(choice)\n  if choice == 1 then play(\"coin\") end\nend)", "Talking")
 add("function", "talking", {}, "True while words are showing.", "if not talking() then ... end", "Talking")
 
+-- Tests (only in the Tests file).
+add("function", "test", { "name", "fn" }, "In the Tests file: a check of your game. Each test gets a fresh game.",
+  "test(\"jumping works\", function()\n  tap(\"a\")\n  wait(0.2)\n  expect(find(\"Hero\").vy < 0)\nend)", "Tests")
+add("function", "expect", { "check", "message" }, "In a test: says what should be true. If it isn't, the test fails with your message.",
+  "expect(game.score == 1, \"catching a fruit should score\")", "Tests")
+add("function", "wait", { "seconds" }, "In a test: lets the game run for a while (very fast, unseen).", "wait(1)", "Tests")
+add("function", "hold", { "button" }, "In a test: holds a button down, until let_go().", "hold(\"right\")", "Tests")
+add("function", "let_go", { "button" }, "In a test: lets go of a held button.", "let_go(\"right\")", "Tests")
+add("function", "tap", { "button" }, "In a test: presses a button for one frame.", "tap(\"a\")", "Tests")
+
 -- Maps.
 add("function", "go_to", { "map" }, "Goes to another map from the Map page. Everything there now goes; the new map's things appear.",
   "if touching(\"Door\") then\n  go_to(\"Cave\")\nend", "Maps")
@@ -196,6 +206,7 @@ docs.STRING_ARGS = {
   go_to = { "map" },
   music = { "song" },
   down = { "button" }, pressed = { "button" }, released = { "button" },
+  hold = { "button" }, let_go = { "button" }, tap = { "button" },
   text = { nil, nil, nil, "color", "align" },
   tween = { nil, nil, nil, "ease" }, ease = { "ease" }, flash = { nil, "color" }, burst = { nil, nil, "color" }, rect = { nil, nil, nil, nil, "color" },
   circle = { nil, nil, nil, "color" }, line = { nil, nil, nil, nil, "color" },

@@ -96,7 +96,7 @@ local function choice_items(kind, ctx)
   local list = {}
   if kind == "object" then
     for _, n in ipairs(ctx.objects or {}) do
-      if n ~= "Game" then list[#list + 1] = { label = n, insert = n, kind = "choice", detail = "object" } end
+      if n ~= "Game" and n ~= "Tests" then list[#list + 1] = { label = n, insert = n, kind = "choice", detail = "object" } end
     end
   elseif kind == "sprite" or kind == "anim" or kind == "map" or kind == "song" then
     local from = ({ sprite = ctx.sprites, anim = ctx.anims, map = ctx.maps, song = ctx.songs })[kind]
@@ -373,6 +373,8 @@ function assist.outline(lines)
   for l, s in ipairs(lines) do
     local name, params = s:match("^%s*function%s+([%w_%.:]+)%s*%(([^)]*)%)?")
     if not name then name, params = s:match("^%s*local%s+function%s+([%w_]+)%s*%(([^)]*)%)?") end
+    local test_name = not name and s:match("^%s*test%s*%(%s*[\"'](.-)[\"']")
+    if test_name then out[#out + 1] = { name = "test", params = "\"" .. test_name .. "\"", line = l, event = true } end
     if name then
       local ev = false
       for _, e in ipairs(docs.EVENTS) do if e == name then ev = true end end
