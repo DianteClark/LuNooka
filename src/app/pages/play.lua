@@ -44,6 +44,7 @@ local function new_world(p)
     sprites = p:sprites(),
     maps = p:maps(),
     start_map = p:start_map(),
+    sounds = p:sounds(),
     width = p.data.game.width,
     height = p.data.game.height,
     on_print = function(text, from) message(text, "print", from) end,
@@ -71,6 +72,7 @@ end
 function play.restart(app)
   local p = app.project
   if not p then return end
+  if S.world then S.world:pause_music() end
   S.slug = nil
   play.ensure(app)
   S.running = true
@@ -92,7 +94,15 @@ end
 
 function play.toggle_mute()
   S.muted = not S.muted
-  if S.world then S.world.muted = S.muted end
+  if S.world then
+    S.world.muted = S.muted
+    if S.muted then S.world:pause_music() else S.world:resume_music() end
+  end
+end
+
+-- The Sound page saved a sound: the game uses the new one from now on.
+function play.sound_saved(app)
+  if S.world and app.project then S.world.sounds = app.project:sounds() end
 end
 
 function play.is_running() return S.running end
@@ -183,9 +193,16 @@ function play.update(dt, app)
     w = S.world
   end
   S.view_seen = false
-  if not seen then
-    S.acc = 0
-    return
+  if not seen or not S.running or w.error then
+    -- Quiet while it can't be seen, or is paused.
+    if not S.music_paused then w:pause_music() S.music_paused = true end
+    if not seen then
+      S.acc = 0
+      return
+    end
+  elseif S.music_paused then
+    S.music_paused = false
+    w:resume_music()
   end
   if S.running and not w.error then
     S.acc = math.min(S.acc + dt * SPEEDS[S.speed], world.STEP * 5)
