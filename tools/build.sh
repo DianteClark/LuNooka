@@ -50,10 +50,25 @@ linux() {
   chmod +x "$CACHE/love.AppImage" "$CACHE/appimagetool"
   local d=$OUT/linux; rm -rf "$d"; mkdir -p "$d"
   (cd "$d" && "../../$CACHE/love.AppImage" --appimage-extract >/dev/null)
-  cat "$d/squashfs-root/bin/love" "$OUT/$NAME.love" > "$d/squashfs-root/bin/lunooka"
-  chmod +x "$d/squashfs-root/bin/lunooka"
-  sed -i 's/bin\/love/bin\/lunooka/' "$d/squashfs-root/AppRun" || true
-  ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$CACHE/appimagetool" "$d/squashfs-root" "$OUT/$NAME-$VERSION-x86_64.AppImage" >/dev/null
+  local root=$d/squashfs-root
+  cat "$root/bin/love" "$OUT/$NAME.love" > "$root/bin/lunooka"
+  chmod +x "$root/bin/lunooka"
+  sed -i 's/bin\/love/bin\/lunooka/' "$root/AppRun" || true
+  # LuNooka's own name, icon and desktop entry instead of LÖVE's.
+  rm -f "$root"/*.desktop "$root"/love.svg "$root/.DirIcon"
+  cp src/assets/icon.png "$root/lunooka.png"
+  cp src/assets/icon.png "$root/.DirIcon"
+  cat > "$root/lunooka.desktop" <<DESKTOP
+[Desktop Entry]
+Name=$NAME
+Comment=A cozy, code-first 2D game maker
+Exec=lunooka %f
+Icon=lunooka
+Type=Application
+Categories=Development;Game;
+Terminal=false
+DESKTOP
+  ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$CACHE/appimagetool" --no-appstream "$root" "$OUT/$NAME-$VERSION-x86_64.AppImage" >/dev/null
   echo "made $OUT/$NAME-$VERSION-x86_64.AppImage"
 }
 
