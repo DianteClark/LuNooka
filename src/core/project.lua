@@ -4,6 +4,7 @@
 --   projects/<slug>/code/<Name>.lua one file per object ("Game" starts first)
 --   projects/<slug>/art/<Name>.png  a sprite's frames, side by side
 --   projects/<slug>/art/<Name>.lua  its hitbox, animations and tile kinds
+--   projects/<slug>/maps/<Name>.lua tiles and placed objects
 --
 -- The slug (folder name) never changes after creation, so renaming a
 -- project is just changing its name.
@@ -12,6 +13,7 @@ local files = require("util.files")
 local History = require("core.history")
 local starter = require("core.starter")
 local Sprite = require("core.sprite")
+local Map = require("core.tilemap")
 local info = require("version")
 
 local fs = love.filesystem
@@ -21,6 +23,7 @@ local project = {
   FORMAT = 1,
   CODE = "code",
   ART = "art",
+  MAPS = "maps",
 }
 
 local Project = {}
@@ -352,6 +355,80 @@ function Project:sprites()
       local meta = serialize.decode(files.read(self:art_path(name, "lua")) or "") or {}
       out[name] = { meta = Sprite.from_strip(strip, meta):meta(), strip = strip }
     end
+  end
+  return out
+end
+
+-- ------------------------------------------------------------------ maps ---
+
+function Project:map_path(name)
+  return project.path(self.slug, project.MAPS .. "/" .. name .. ".lua")
+end
+
+function Project:map_names()
+  local out = {}
+  for _, f in ipairs(fs.getDirectoryItems(project.path(self.slug, project.MAPS))) do
+    local name = f:match("^(.+)%.lua$")
+    if name and project.valid_name(name) then out[#out + 1] = name end
+  end
+  table.sort(out, function(a, b) return a:lower() < b:lower() end)
+  return out
+end
+
+function Project:has_map(name) return fs.getInfo(self:map_path(name), "file") ~= nil end
+
+function Project:read_map(name)
+  local d = serialize.decode(files.read(self:map_path(name)) or "")
+  if not d then return nil, "couldn't read " .. name end
+  return Map.from_data(d)
+end
+
+function Project:write_map(name, m)
+  if not project.valid_name(name) then return nil, "names can only have letters, numbers and _" end
+  return files.write(self:map_path(name), serialize.encode(m:data()))
+end
+
+-- The map the game starts on: the one chosen, or the first.
+function Project:start_map()
+  local names = self:map_names()
+  for _, n in ipairs(names) do if n == self.data.start_map then return n end end
+  return names[1]
+end
+
+function Project:add_map(name, w, h)
+  if not project.valid_name(name) then return nil, "a name needs letters (and maybe numbers or _), with no spaces" end
+  if self:has_map(name) then return nil, "there's already a map called " .. name end
+  local m = Map.new(w or math.ceil(self.data.game.width / 16) * 2, h or math.ceil(self.data.game.height / 16))
+  local ok, err = self:write_map(name, m)
+  if not ok then return nil, err end
+  return m
+end
+
+function Project:rename_map(old, new)
+  if not project.valid_name(new) then return nil, "a name needs letters (and maybe numbers or _), with no spaces" end
+  if self:has_map(new) and old:lower() ~= new:lower() then return nil, "there's already a map called " .. new end
+  local m, err = self:read_map(old)
+  if not m then return nil, err end
+  local ok, werr = self:write_map(new, m)
+  if not ok then return nil, werr end
+  if old ~= new then fs.remove(self:map_path(old)) fs.remove(self:map_path(old) .. ".bak") end
+  if self.data.start_map == old then self.data.start_map = new self:save() end
+  return true
+end
+
+function Project:delete_map(name)
+  fs.remove(self:map_path(name))
+  fs.remove(self:map_path(name) .. ".bak")
+  if self.data.start_map == name then self.data.start_map = nil self:save() end
+  return true
+end
+
+-- Every map, for the engine: { Name = map data }
+function Project:maps()
+  local out = {}
+  for _, name in ipairs(self:map_names()) do
+    local d = serialize.decode(files.read(self:map_path(name)) or "")
+    if d then out[name] = d end
   end
   return out
 end

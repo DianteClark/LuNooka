@@ -24,6 +24,8 @@ add("event", "draw", {}, "Draws this thing yourself, instead of its usual shape.
   "function draw()\n  draw_self()\n  text(\"Hi!\", x, y - 16, \"white\", \"center\")\nend", "Events")
 add("event", "hit", { "other" }, "Runs when this thing starts touching another. `other` is the thing it touched.",
   "function hit(other)\n  if other.is(\"Coin\") then\n    other.destroy()\n  end\nend", "Events")
+add("event", "entered", { "map" }, "For the Game: runs when a map starts, with its name.",
+  "function entered(map)\n  print(\"Now in \" .. map)\nend", "Events")
 add("event", "click", {}, "Runs when this thing is clicked with the mouse.",
   "function click()\n  destroy()\nend", "Events")
 
@@ -49,6 +51,14 @@ add("method", "use", { "ability", "options" }, "Gives this thing a ready-made ab
 add("method", "has", { "ability" }, "True if this thing uses that ability.", "if has(\"gravity\") then ... end", "Things")
 add("method", "draw_self", {}, "Inside draw(): draws the thing's usual shape.", "function draw()\n  draw_self()\nend", "Drawing")
 add("function", "restart", {}, "Starts the whole game again from the beginning.", "if pressed(\"start\") then\n  restart()\nend", "Things")
+
+-- Maps.
+add("function", "go_to", { "map" }, "Goes to another map from the Map page. Everything there now goes; the new map's things appear.",
+  "if touching(\"Door\") then\n  go_to(\"Cave\")\nend", "Maps")
+add("function", "tile_at", { "x", "y" }, "What kind of tile is at a point: \"solid\", \"oneway\", \"ladder\", \"water\" or nil.",
+  "if tile_at(x, y + 10) == \"water\" then ... end", "Maps")
+add("value", "map", nil, "The map that's showing: map.name, map.width, map.height (in pixels), map.tile. nil without a map.",
+  "if map.name == \"Cave\" then ... end", "Maps")
 
 -- Time.
 add("function", "after", { "seconds", "fn" }, "Runs a function once, after a number of seconds.",
@@ -135,12 +145,14 @@ local FIELD_ABOUT = {
   on_floor = "true when it's standing on something solid.",
   on_wall = "true when it's against a wall.",
   on_ceiling = "true when it's bumped its head.",
+  on_ladder = "true when it's on a ladder tile.",
+  in_water = "true when it's in a water tile.",
   name = "Which object it was made from, like \"Coin\".",
   id = "A number that's different for every thing.",
 }
 docs.FIELD_ORDER = { "x", "y", "w", "h", "vx", "vy", "color", "shape", "sprite", "anim", "frame", "anim_speed",
   "tint", "solid", "ghost", "visible", "layer",
-  "angle", "scale", "alpha", "flip", "on_floor", "on_wall", "on_ceiling", "name", "id" }
+  "angle", "scale", "alpha", "flip", "on_floor", "on_wall", "on_ceiling", "on_ladder", "in_water", "name", "id" }
 for _, f in ipairs(docs.FIELD_ORDER) do add("field", f, nil, FIELD_ABOUT[f], nil, "Its values") end
 docs.GAME_FIELDS = {
   width = "How wide the game screen is, in pixels.",
@@ -150,7 +162,7 @@ docs.GAME_FIELDS = {
 
 -- Things you can write after a dot on another thing: other.destroy().
 docs.METHODS = { "destroy", "is", "touching", "distance_to", "angle_to", "move_toward", "use", "has", "draw_self" }
-docs.EVENTS = { "create", "update", "draw", "hit", "click" }
+docs.EVENTS = { "create", "update", "draw", "hit", "click", "entered" }
 
 -- Which argument of which function is a name of something, inside quotes.
 docs.STRING_ARGS = {
@@ -158,6 +170,7 @@ docs.STRING_ARGS = {
   spawn = { "object" }, find = { "object" }, all = { "object" }, count = { "object" }, is = { "object" },
   touching = { "object" },
   play = { "sound" },
+  go_to = { "map" },
   down = { "button" }, pressed = { "button" }, released = { "button" },
   text = { nil, nil, nil, "color", "align" }, rect = { nil, nil, nil, nil, "color" },
   circle = { nil, nil, nil, "color" }, line = { nil, nil, nil, nil, "color" },

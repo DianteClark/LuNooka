@@ -78,8 +78,22 @@ abilities.platformer = {
       o.jumping = false
     end
     if o.vy >= 0 then o.jumping = false end
+    -- On a ladder, up and down climb; in water, everything floats.
+    local climb = axis(w, "up", "down")
+    if o.on_ladder and (climb ~= 0 or o._climbing) and not o.jumping then
+      o._climbing = true
+      o.vy = climb * opts.speed * 0.7
+      if o.on_floor and climb > 0 then o._climbing = false end
+      return
+    end
+    o._climbing = false
     local g = opts.gravity * (o.vy > 0 and 1.25 or 1)
-    o.vy = math.min(opts.max_fall, o.vy + g * dt)
+    local max_fall = opts.max_fall
+    if o.in_water then
+      g, max_fall = g * 0.3, max_fall * 0.25
+      if w.input:pressed("a") or w.input:pressed("up") then o.vy = -opts.jump * 0.55 end
+    end
+    o.vy = math.min(max_fall, o.vy + g * dt)
   end,
 }
 
@@ -162,13 +176,18 @@ abilities.camera = {
   about = "The camera follows this thing around a bigger world.",
   options = {
     smooth = { 8, "How quickly the camera catches up (0 sticks exactly)" },
-    world_width = { 0, "Keep the camera inside a world this wide (0 means no limit)" },
-    world_height = { 0, "Keep the camera inside a world this tall (0 means no limit)" },
+    world_width = { 0, "Keep the camera inside a world this wide (0: the map's size, or no limit)" },
+    world_height = { 0, "Keep the camera inside a world this tall (0: the map's size, or no limit)" },
   },
   after = function(o, opts, w, dt)
     local tx, ty = o.x - w.width / 2, o.y - w.height / 2
-    if opts.world_width > 0 then tx = math.max(0, math.min(opts.world_width - w.width, tx)) end
-    if opts.world_height > 0 then ty = math.max(0, math.min(opts.world_height - w.height, ty)) end
+    local ww, wh = opts.world_width, opts.world_height
+    if w.map then
+      if ww <= 0 then ww = w.map.w * w.map.tile end
+      if wh <= 0 then wh = w.map.h * w.map.tile end
+    end
+    if ww > 0 then tx = math.max(0, math.min(math.max(0, ww - w.width), tx)) end
+    if wh > 0 then ty = math.max(0, math.min(math.max(0, wh - w.height), ty)) end
     if opts.smooth <= 0 then
       w.camera.x, w.camera.y = tx, ty
     else

@@ -20,6 +20,7 @@ local abilities = require("engine.abilities")
 local palette = require("engine.palette")
 local Input = require("engine.input")
 local sfx = require("engine.sfx")
+local Map = require("core.tilemap")
 
 local world = {}
 local World = {}
@@ -104,6 +105,7 @@ function world.new(opts)
   }, World)
   w.api = w:make_api()
   w:set_sprites(opts.sprites)
+  w:set_maps(opts.maps, opts.start_map)
   w:load(opts.sources or {})
   return w
 end
@@ -124,6 +126,49 @@ function World:set_sprites(list)
     end
     self.sprites[name] = e
   end
+end
+
+-- The game's maps: { Name = map data }, and which one the game starts on.
+function World:set_maps(list, start)
+  self.maps = {}
+  for name, d in pairs(list or {}) do self.maps[name] = d end
+  self.start_map = start
+  -- The map that's showing gets its new tiles straight away.
+  if self.map_name and self.maps[self.map_name] then
+    self.map = Map.from_data(self.maps[self.map_name])
+  end
+end
+
+function World:map_names()
+  local out = {}
+  for k in pairs(self.maps or {}) do out[#out + 1] = k end
+  table.sort(out)
+  return out
+end
+
+-- Puts a map in place: everything but the Game goes (unless `keep`: the
+-- first map keeps what the Game's create() made), and the objects placed
+-- on the map appear.
+function World:enter_map(name, keep)
+  local d = self.maps[name]
+  if not d then
+    local s = errors.suggest(tostring(name), self:map_names())
+    fail("there's no map called \"" .. tostring(name) .. "\"" .. (s and (". Did you mean \"" .. s .. "\"?") or
+      ". Make one on the Map page"))
+  end
+  if not keep then
+    for _, o in ipairs(self.things) do o._dead = true end
+    for _, o in ipairs(self.spawned) do o._dead = true end
+    self:flush()
+  end
+  self.map = Map.from_data(d)
+  self.map_name = name
+  self.camera.x, self.camera.y = 0, 0
+  for _, p in ipairs(self.map.objects) do
+    if self.defs[p.name] and p.name ~= world.GAME then self:spawn_thing(p.name, p.x, p.y) end
+  end
+  local entered = self.game and rawget(self.game, "entered")
+  if type(entered) == "function" then entered(name) end
 end
 
 -- The frames an animation covers: from, to.
@@ -187,13 +232,19 @@ function World:start()
   self.contacts = {}
   self.want_restart = false
   self.game = nil
+  self.map, self.map_name, self.want_map = nil, nil, nil
   if self.broken then return end -- the code has a typing mistake: nothing can run
   self.error = nil
   self.input:release_all()
   self:guarded(function()
     self.game = self:spawn_thing(world.GAME, 0, 0)
+    -- The first map starts by itself, unless the Game went somewhere already.
+    if not self.want_map and self.start_map and self.maps[self.start_map] then
+      self:enter_map(self.start_map, true)
+    end
   end)
   self:flush()
+  if self.want_map then self:change_map() end
 end
 
 -- Every call into game code goes through here.
@@ -320,14 +371,55 @@ end
 world.overlaps = overlaps
 
 -- Moves `o` by its speed, stopping at solid things.
+-- The tiles a box covers on the map's colliding layers, as boxes:
+-- { x, y (middle), w, h, kind, tile = true }. kinds: solid oneway ladder water
+function World:tiles_in(x1, y1, x2, y2)
+  local m = self.map
+  if not m then return nil end
+  local t = m.tile
+  local out
+  local cx1, cy1 = math.floor(x1 / t), math.floor(y1 / t)
+  local cx2, cy2 = math.floor((x2 - 0.001) / t), math.floor((y2 - 0.001) / t)
+  for li, layer in ipairs(m.layers) do
+    if layer.collide then
+      for cy = cy1, cy2 do
+        for cx = cx1, cx2 do
+          local kind = self:tile_kind(li, cx, cy)
+          if kind then
+            out = out or {}
+            out[#out + 1] = { x = (cx + 0.5) * t, y = (cy + 0.5) * t, w = t, h = t, kind = kind, tile = true }
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- What kind a map cell is (from its sprite frame), or nil.
+function World:tile_kind(layer, cx, cy)
+  local m = self.map
+  local v = m:get(layer, cx, cy)
+  if v == 0 then return nil end
+  local sprite, frame = m:decode(v)
+  local spr = sprite and self.sprites[sprite]
+  return spr and spr.meta.tiles and spr.meta.tiles[frame] or nil
+end
+
+-- Moves `o` by its speed, stopping at solid things and solid tiles.
 function World:move(o, dt, solids)
   o.hit_wall, o.hit_floor, o.hit_ceiling = false, false, false
   o.on_floor, o.on_wall, o.on_ceiling = false, false, false
-  if o.solid or o.ghost or #solids == 0 then
+  o.on_ladder, o.in_water = false, false
+  local has_tiles = self.map ~= nil
+  if o.solid or o.ghost or (#solids == 0 and not has_tiles) then
     o.x, o.y = o.x + o.vx * dt, o.y + o.vy * dt
     return
   end
-  local function blockers()
+  local prev_bottom = o.y + o.h / 2
+  -- Everything in the way: solid things, solid tiles, and one-way tiles when
+  -- coming down onto them from above.
+  local function blockers(axis)
     local list
     for _, s in ipairs(solids) do
       if s ~= o and not s._dead and overlaps(o, s) then
@@ -335,42 +427,64 @@ function World:move(o, dt, solids)
         list[#list + 1] = s
       end
     end
+    local tiles = has_tiles and self:tiles_in(o.x - o.w / 2, o.y - o.h / 2, o.x + o.w / 2, o.y + o.h / 2)
+    for _, t in ipairs(tiles or {}) do
+      if t.kind == "solid" or (t.kind == "oneway" and axis == "y" and o.vy > 0 and prev_bottom <= t.y - t.h / 2 + 0.01) then
+        list = list or {}
+        list[#list + 1] = t
+      end
+    end
     return list
   end
   o.x = o.x + o.vx * dt
-  local hits = blockers()
+  local hits = blockers("x")
   if hits then
     for _, s in ipairs(hits) do
-      if o.vx > 0 or (o.vx == 0 and o.x < s.x) then o.x = s.x - (s.w + o.w) / 2
-      else o.x = s.x + (s.w + o.w) / 2 end
-      self:bump(o, s)
+      if o.vx > 0 or (o.vx == 0 and o.x < s.x) then o.x = math.min(o.x, s.x - (s.w + o.w) / 2)
+      else o.x = math.max(o.x, s.x + (s.w + o.w) / 2) end
+      if not s.tile then self:bump(o, s) end
     end
     o.hit_wall, o.on_wall = true, true
     o.vx = 0
   end
   o.y = o.y + o.vy * dt
-  hits = blockers()
+  hits = blockers("y")
   if hits then
     for _, s in ipairs(hits) do
       if o.vy > 0 or (o.vy == 0 and o.y < s.y) then
-        o.y = s.y - (s.h + o.h) / 2
+        o.y = math.min(o.y, s.y - (s.h + o.h) / 2)
         o.hit_floor, o.on_floor = true, true
       else
-        o.y = s.y + (s.h + o.h) / 2
+        o.y = math.max(o.y, s.y + (s.h + o.h) / 2)
         o.hit_ceiling, o.on_ceiling = true, true
       end
-      self:bump(o, s)
+      if not s.tile then self:bump(o, s) end
     end
     o.vy = 0
   end
   -- Standing still on something still counts as standing on it.
   if not o.on_floor then
+    local bottom = o.y + o.h / 2
     for _, s in ipairs(solids) do
-      if s ~= o and math.abs(o.x - s.x) * 2 < o.w + s.w and math.abs((o.y + o.h / 2) - (s.y - s.h / 2)) < 0.01 then
+      if s ~= o and math.abs(o.x - s.x) * 2 < o.w + s.w and math.abs(bottom - (s.y - s.h / 2)) < 0.01 then
         o.on_floor = true
         self:bump(o, s)
         break
       end
+    end
+    if not o.on_floor and has_tiles then
+      for _, t in ipairs(self:tiles_in(o.x - o.w / 2 + 0.01, bottom + 0.01, o.x + o.w / 2 - 0.01, bottom + 0.5) or {}) do
+        if (t.kind == "solid" or t.kind == "oneway") and math.abs(bottom - (t.y - t.h / 2)) < 0.01 then
+          o.on_floor = true
+        end
+      end
+    end
+  end
+  -- Ladders and water just say what the thing is in.
+  if has_tiles then
+    for _, t in ipairs(self:tiles_in(o.x - o.w / 2, o.y - o.h / 2, o.x + o.w / 2, o.y + o.h / 2) or {}) do
+      if t.kind == "ladder" then o.on_ladder = true end
+      if t.kind == "water" then o.in_water = true end
     end
   end
 end
@@ -393,7 +507,15 @@ function World:step(dt)
   sandbox.finish()
   if not ok then self:fail(err) end
   self:flush()
+  if self.want_map and not self.error then self:change_map() end
   if self.want_restart and not self.error then self:start() end
+end
+
+function World:change_map()
+  local name = self.want_map
+  self.want_map = nil
+  self:guarded(function() self:enter_map(name) end)
+  self:flush()
 end
 
 function World:run_frame(dt)
@@ -717,6 +839,27 @@ function World:make_api()
     o._dead = true
   end
   function api.restart() w.want_restart = true end
+  -- Maps.
+  function api.go_to(name)
+    if type(name) ~= "string" then fail("go_to() needs a map name in quotes, like go_to(\"Cave\")") end
+    if not w.maps[name] then
+      local s = errors.suggest(name, w:map_names())
+      fail("there's no map called \"" .. name .. "\"" .. (s and (". Did you mean \"" .. s .. "\"?") or
+        ". Make one on the Map page"))
+    end
+    w.want_map = name
+  end
+  -- What kind of tile is at a point: "solid", "oneway", "ladder", "water" or nil.
+  function api.tile_at(x, y)
+    local m = w.map
+    if not m then return nil end
+    local cx, cy = math.floor((tonumber(x) or 0) / m.tile), math.floor((tonumber(y) or 0) / m.tile)
+    for li = #m.layers, 1, -1 do
+      local kind = w:tile_kind(li, cx, cy)
+      if kind then return kind end
+    end
+    return nil
+  end
 
   -- Time.
   local function add_timer(seconds, fn, every)
@@ -806,7 +949,11 @@ function World:make_api()
     __newindex = function(_, k, v) w.camera[k] = v end,
   })
   setmetatable(api, { __index = function(_, k)
-    if k == "time" then return w.time elseif k == "ticks" then return w.frame end
+    if k == "time" then return w.time elseif k == "ticks" then return w.frame
+    elseif k == "map" then
+      local m = w.map
+      return m and { name = w.map_name, width = m.w * m.tile, height = m.h * m.tile, tile = m.tile } or nil
+    end
   end })
   return api
 end
@@ -871,6 +1018,7 @@ function World:draw()
     local c = self.camera
     lg.push()
     lg.translate(-math.floor(c.x + c.ox + 0.5), -math.floor(c.y + c.oy + 0.5))
+    self:draw_map(c)
     for _, o in ipairs(list) do
       self.draw_alpha = o.alpha
       if rawget(o, "draw") then o.draw() else self:draw_thing(o) end
@@ -884,6 +1032,30 @@ function World:draw()
   self.draw_alpha = 1
   lg.setColor(1, 1, 1, 1)
   if not ok and not self.error then self:fail(err) end
+end
+
+-- The map's tiles that can be seen, layer by layer.
+function World:draw_map(c)
+  local m = self.map
+  if not m then return end
+  local lg = love.graphics
+  local t = m.tile
+  local x1, y1 = math.max(0, math.floor(c.x / t) - 1), math.max(0, math.floor(c.y / t) - 1)
+  local x2, y2 = math.min(m.w - 1, math.floor((c.x + self.width) / t) + 1), math.min(m.h - 1, math.floor((c.y + self.height) / t) + 1)
+  lg.setColor(1, 1, 1, 1)
+  for li = 1, #m.layers do
+    local cells = m.layers[li].cells
+    for cy = y1, y2 do
+      for cx = x1, x2 do
+        local v = cells[cy * m.w + cx]
+        if v then
+          local sprite, frame = m:decode(v)
+          local spr = sprite and self.sprites[sprite]
+          if spr and spr.image and spr.quads[frame] then lg.draw(spr.image, spr.quads[frame], cx * t, cy * t) end
+        end
+      end
+    end
+  end
 end
 
 -- The thing under a point in the game (for the inspector), topmost first.
