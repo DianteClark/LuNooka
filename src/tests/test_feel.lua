@@ -1,0 +1,94 @@
+local world = require("engine.world")
+local feel = require("engine.feel")
+
+local function make(code)
+  local sources = {}
+  for name, text in pairs(code) do sources[#sources + 1] = { name = name, text = text } end
+  local w = world.new({ sources = sources })
+  w.muted = true
+  return w
+end
+local function run(w, n) for _ = 1, n do w:step() end end
+
+return {
+  tweens_glide_and_finish = function()
+    local w = make({ Game = 'function create() spawn("Box", 0, 0) end',
+      Box = 'function create() tween(me, { x = 100 }, 0.5, "out", function() arrived = true end) end' })
+    run(w, 15)
+    local b = w.api.find("Box")
+    check(b.x > 50 and b.x < 100, "part way: " .. b.x)
+    run(w, 30)
+    equal(b.x, 100)
+    equal(b.arrived, true)
+    equal(math.floor(feel.EASES.bounce(1) * 1000 + 0.5), 1000)
+    equal(feel.EASES.smooth(0.5), 0.5)
+  end,
+
+  freeze_stops_things_for_a_moment = function()
+    local w = make({ Game = 'function create() spawn("Box", 0, 0) end', Box = 'vx = 60' })
+    run(w, 1)
+    local x = w.api.find("Box").x
+    w.api.freeze(0.2)
+    run(w, 6)
+    equal(w.api.find("Box").x, x, "frozen")
+    run(w, 10)
+    check(w.api.find("Box").x > x, "moving again")
+  end,
+
+  bursts_fade_away = function()
+    local w = make({ Game = 'function create() burst(50, 50, "yellow", 20) end' })
+    equal(#w.particles, 20)
+    run(w, 60)
+    equal(#w.particles, 0)
+    local w2 = make({ Game = 'function create() tween(game, { score = 1 }, 1, "bouncy") end' })
+    check(w2.error and w2.error.text:find("Did you mean \"bounce\"", 1, true), w2.error and w2.error.text)
+  end,
+
+  each_player_has_their_own_keys = function()
+    local w = make({ Game = 'function create() spawn("P1", 100, 50) spawn("P2", 100, 50) end',
+      P1 = 'use("move", { player = 1 })', P2 = 'use("move", { player = 2 })' })
+    w.input:keypressed("d")     -- player 1's right
+    w.input:keypressed("left")  -- player 2's left
+    run(w, 30)
+    check(w.api.find("P1").x > 100, "player 1 went right")
+    check(w.api.find("P2").x < 100, "player 2 went left")
+    w.input:release_all()
+    w.input:keypressed("left")
+    run(w, 1)
+    equal(w.api.down("left"), true, "without a number, any player's keys count")
+    equal(w.api.down("left", 1), false)
+  end,
+
+  talking_waits_for_the_player = function()
+    local w = make({ Game = [[
+      n = 0
+      function create()
+        talk("Cat: Hello!\nYou: Hi.", function() done = true end)
+        spawn("Box", 0, 0)
+      end
+      function update() n = n + 1 end
+    ]], Box = 'vx = 60' })
+    run(w, 5)
+    equal(w.game.n, 0, "the game waits while someone talks")
+    equal(w.dialog.current.who, "Cat")
+    local function press()
+      w.input:keypressed("z") w:step() w.input:keyreleased("z") w:step()
+    end
+    run(w, 30)
+    press() -- next line
+    equal(w.dialog.current.who, "You")
+    run(w, 30)
+    press()
+    equal(w.game.done, true)
+    run(w, 2)
+    check(w.game.n > 0, "and carries on after")
+  end,
+
+  asking_gives_the_choice = function()
+    local w = make({ Game = 'function create() ask("Fish?", { "Yes", "No" }, function(i, text) picked = text end) end' })
+    run(w, 30)
+    w.input:keypressed("down") w:step() w.input:keyreleased("down") w:step()
+    w.input:keypressed("z") w:step() w.input:keyreleased("z") w:step()
+    equal(w.game.picked, "No")
+  end,
+}

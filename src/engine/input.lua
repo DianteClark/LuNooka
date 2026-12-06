@@ -15,6 +15,15 @@ input.BUTTONS = {
 }
 input.ORDER = { "left", "right", "up", "down", "a", "b", "start" }
 
+-- Couch co-op: with a player number, a button only listens to that
+-- player's keys and gamepad. Players 3 and 4 use gamepads 3 and 4.
+input.PLAYERS = {
+  { left = { "a" }, right = { "d" }, up = { "w" }, down = { "s" }, a = { "space", "c" }, b = { "v", "lshift" }, start = { "tab" } },
+  { left = { "left" }, right = { "right" }, up = { "up" }, down = { "down" }, a = { ".", "kp0" }, b = { ",", "rshift" },
+    start = { "return" } },
+  {}, {},
+}
+
 -- Extra names people reach for.
 input.ALIASES = { jump = "a", fire = "b", shoot = "b", action = "a", enter = "start" }
 
@@ -37,13 +46,14 @@ function input:release_all()
   self.mouse_held = false
 end
 
-local function held(self, name)
+local function held(self, name, player)
   local b = input.BUTTONS[name]
   if not b then return self.keys[name] == true end
-  for _, k in ipairs(b.keys) do if self.keys[k] then return true end end
+  local keys = player and input.PLAYERS[player] and input.PLAYERS[player][name] or (not player and b.keys) or {}
+  for _, k in ipairs(keys) do if self.keys[k] then return true end end
   if love.joystick then
-    for _, js in ipairs(love.joystick.getJoysticks()) do
-      if js:isGamepad() then
+    for i, js in ipairs(love.joystick.getJoysticks()) do
+      if js:isGamepad() and (not player or i == player) then
         for _, p in ipairs(b.pad) do if js:isGamepadDown(p) then return true end end
         if b.axis then
           local v = js:getGamepadAxis(b.axis[1])
@@ -59,8 +69,8 @@ end
 function input:update(mouse_x, mouse_y)
   self.before, self.now = self.now, {}
   for _, name in ipairs(input.ORDER) do self.now[name] = held(self, name) end
-  for name in pairs(self.asked) do
-    if self.now[name] == nil then self.now[name] = held(self, name) end
+  for key, a in pairs(self.asked) do
+    if self.now[key] == nil then self.now[key] = held(self, a[1], a[2]) end
   end
   local m = self.mouse
   if mouse_x then m.x, m.y = mouse_x, mouse_y end
@@ -70,27 +80,30 @@ function input:update(mouse_x, mouse_y)
   self.mouse_was = self.mouse_held
 end
 
-local function name_of(n)
+-- The name asked for, and the key it's kept under ("left" or "left#2").
+local function name_of(self, n, player)
   n = tostring(n)
-  return input.ALIASES[n] or n
+  n = input.ALIASES[n] or n
+  player = tonumber(player)
+  if player and (player < 1 or player > 4) then player = nil end
+  local key = player and (n .. "#" .. player) or n
+  if not self.asked[key] then self.asked[key] = { n, player } end
+  return key
 end
 
-function input:down(n)
-  n = name_of(n)
-  self.asked[n] = true
-  return self.now[n] == true
+function input:down(n, player)
+  local k = name_of(self, n, player)
+  return self.now[k] == true
 end
 
-function input:pressed(n)
-  n = name_of(n)
-  self.asked[n] = true
-  return self.now[n] == true and not self.before[n]
+function input:pressed(n, player)
+  local k = name_of(self, n, player)
+  return self.now[k] == true and not self.before[k]
 end
 
-function input:released(n)
-  n = name_of(n)
-  self.asked[n] = true
-  return not self.now[n] and self.before[n] == true
+function input:released(n, player)
+  local k = name_of(self, n, player)
+  return not self.now[k] and self.before[k] == true
 end
 
 return input

@@ -21,6 +21,8 @@ local palette = require("engine.palette")
 local Input = require("engine.input")
 local sfx = require("engine.sfx")
 local Map = require("core.tilemap")
+local feel = require("engine.feel")
+local dialogue = require("engine.dialogue")
 
 local world = {}
 local World = {}
@@ -65,6 +67,7 @@ local function make_env(o, api)
     __index = function(_, k)
       local v = o[k]
       if v ~= nil then return v end
+      if k == "me" then return o end
       return api[k]
     end,
     __newindex = function(_, k, v)
@@ -234,6 +237,8 @@ function World:start()
   self.want_restart = false
   self.game = nil
   self.map, self.map_name, self.want_map = nil, nil, nil
+  self.tweens, self.particles, self.frozen = {}, {}, 0
+  dialogue.reset(self)
   if self.music_name then sfx.stop_music() end
   self.music_name = nil
   if self.broken then return end -- the code has a typing mistake: nothing can run
@@ -533,6 +538,10 @@ end
 
 function World:run_frame(dt)
   self.input:update(self.mouse_x, self.mouse_y)
+  self.touching_now = self.touching_now or {}
+  -- While someone's talking, or the game is frozen for a moment, it waits.
+  if dialogue.step(self, dt) then return end
+  if feel.step(self, dt) then return end
   self.time = self.time + dt
   self.frame = self.frame + 1
   self.touching_now = {}
@@ -890,9 +899,6 @@ function World:make_api()
   function api.cancel(timer) if type(timer) == "table" then timer.cancelled = true end end
 
   -- Buttons and the mouse.
-  function api.down(b) return w.input:down(b) end
-  function api.pressed(b) return w.input:pressed(b) end
-  function api.released(b) return w.input:released(b) end
   api.mouse = w.input.mouse
 
   -- Sound and feel.
@@ -978,6 +984,13 @@ function World:make_api()
     lg.print(s, m.floor(x - ox), m.floor(y), 0, size, size)
   end
 
+  feel.install(w, api, fail, errors.suggest)
+  dialogue.install(w, api, fail)
+  -- Buttons for a player: down("left", 2).
+  function api.down(b, player) return w.input:down(b, player) end
+  function api.pressed(b, player) return w.input:pressed(b, player) end
+  function api.released(b, player) return w.input:released(b, player) end
+
   api.game = setmetatable({}, {
     __index = function(_, k) return w.game and w.game[k] end,
     __newindex = function(_, k, v) if w.game then w.game[k] = v end end,
@@ -1016,14 +1029,27 @@ function World:draw_thing(o)
     local f = math.max(1, math.min(#spr.quads, math.floor(tonumber(o.frame) or 1)))
     local tint = o.tint and palette.resolve(o.tint) or { 1, 1, 1 }
     lg.setColor(tint[1], tint[2], tint[3], self.draw_alpha)
-    local sx = o.scale * (o.flip and -1 or 1)
-    lg.draw(spr.image, spr.quads[f], math.floor(o.x + 0.5), math.floor(o.y + 0.5), math.rad(o.angle), sx, o.scale,
-      hb.x + hb.w / 2, hb.y + hb.h / 2)
+    local qx, qy = feel.squash_scale(o)
+    local sx = o.scale * (o.flip and -1 or 1) * qx
+    local args = { spr.image, spr.quads[f], math.floor(o.x + 0.5), math.floor(o.y + hb.h / 2 * (1 - qy) + 0.5), math.rad(o.angle),
+      sx, o.scale * qy, hb.x + hb.w / 2, hb.y + hb.h / 2 }
+    lg.draw(unpack(args))
+    local fl = rawget(o, "_flash")
+    if fl then
+      -- Light it up: the same picture again, added on top in the flash colour.
+      local fc = palette.resolve(fl.color) or palette.colors.white
+      lg.setBlendMode("add")
+      lg.setColor(fc[1], fc[2], fc[3], self.draw_alpha)
+      for _ = 1, 3 do lg.draw(unpack(args)) end
+      lg.setBlendMode("alpha")
+    end
     return
   end
-  local col = palette.resolve(o.color) or palette.colors.white
+  local fl = rawget(o, "_flash")
+  local col = palette.resolve(fl and fl.color or o.color) or palette.colors.white
   lg.setColor(col[1], col[2], col[3], (col[4] or 1) * self.draw_alpha)
-  local sw, sh = o.w * o.scale, o.h * o.scale
+  local qx, qy = feel.squash_scale(o)
+  local sw, sh = o.w * o.scale * qx, o.h * o.scale * qy
   lg.push()
   lg.translate(o.x, o.y)
   if o.angle ~= 0 then lg.rotate(math.rad(o.angle)) end
@@ -1061,9 +1087,16 @@ function World:draw()
       self.draw_alpha = o.alpha
       if rawget(o, "draw") then o.draw() else self:draw_thing(o) end
     end
+    -- Particles.
+    for _, p in ipairs(self.particles) do
+      local col = palette.resolve(p.color) or palette.colors.white
+      lg.setColor(col[1], col[2], col[3], (col[4] or 1) * (1 - p.age / p.life))
+      lg.rectangle("fill", math.floor(p.x - p.size / 2), math.floor(p.y - p.size / 2), p.size, p.size)
+    end
     lg.pop()
     self.draw_alpha = 1
     call_event(self.game, "draw")
+    dialogue.draw(self)
   end)
   sandbox.finish()
   self.drawing = false

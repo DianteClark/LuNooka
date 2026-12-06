@@ -15,8 +15,9 @@ local function approach(v, target, step)
   return math.max(v - step, target)
 end
 
-local function axis(w, neg, pos)
-  return (w.input:down(pos) and 1 or 0) - (w.input:down(neg) and 1 or 0)
+local function axis(w, neg, pos, player)
+  if player == 0 then player = nil end
+  return (w.input:down(pos, player) and 1 or 0) - (w.input:down(neg, player) and 1 or 0)
 end
 
 abilities.move = {
@@ -25,10 +26,11 @@ abilities.move = {
     speed = { 90, "How fast, in pixels per second" },
     only = { "both", "\"x\" to move only left and right, \"y\" for only up and down" },
     smooth = { 0, "0 starts and stops at once; bigger numbers glide" },
+    player = { 0, "Which player moves it, 1 to 4, for couch co-op (0 lets anyone)" },
   },
   before = function(o, opts, w, dt)
-    local ax = opts.only == "y" and 0 or axis(w, "left", "right")
-    local ay = opts.only == "x" and 0 or axis(w, "up", "down")
+    local ax = opts.only == "y" and 0 or axis(w, "left", "right", opts.player)
+    local ay = opts.only == "x" and 0 or axis(w, "up", "down", opts.player)
     if ax ~= 0 and ay ~= 0 then ax, ay = ax * 0.7071, ay * 0.7071 end
     local tx, ty = ax * opts.speed, ay * opts.speed
     if opts.smooth > 0 then
@@ -51,19 +53,21 @@ abilities.platformer = {
     grip = { 12, "How quickly it speeds up and slows down (bigger is snappier)" },
     air_jumps = { 0, "Extra jumps in mid-air (1 makes a double jump)" },
     sound = { "jump", "The sound when jumping, or false for none" },
+    player = { 0, "Which player moves it, 1 to 4, for couch co-op (0 lets anyone)" },
   },
   start = function(o)
     o._coyote, o._jump_buffer, o._air_jumps_left = 0, 0, 0
   end,
   before = function(o, opts, w, dt)
-    local dir = axis(w, "left", "right")
+    local pl = opts.player ~= 0 and opts.player or nil
+    local dir = axis(w, "left", "right", opts.player)
     o.vx = approach(o.vx, dir * opts.speed, opts.speed * opts.grip * dt)
     if dir ~= 0 then o.flip = dir < 0 end
     -- Forgiving jumps: a moment after leaving a ledge (coyote time), and a
     -- press just before landing (buffering), both still count.
     o._coyote = o.on_floor and 0.1 or math.max(0, o._coyote - dt)
     if o.on_floor then o._air_jumps_left = opts.air_jumps end
-    if w.input:pressed("a") or w.input:pressed("up") then o._jump_buffer = 0.12
+    if w.input:pressed("a", pl) or w.input:pressed("up", pl) then o._jump_buffer = 0.12
     else o._jump_buffer = math.max(0, o._jump_buffer - dt) end
     if o._jump_buffer > 0 and (o._coyote > 0 or o._air_jumps_left > 0) then
       if o._coyote <= 0 then o._air_jumps_left = o._air_jumps_left - 1 end
@@ -73,13 +77,13 @@ abilities.platformer = {
       if opts.sound then w.api.play(opts.sound) end
     end
     -- Letting go early makes a smaller hop.
-    if o.jumping and o.vy < 0 and not (w.input:down("a") or w.input:down("up")) then
+    if o.jumping and o.vy < 0 and not (w.input:down("a", pl) or w.input:down("up", pl)) then
       o.vy = o.vy * 0.5
       o.jumping = false
     end
     if o.vy >= 0 then o.jumping = false end
     -- On a ladder, up and down climb; in water, everything floats.
-    local climb = axis(w, "up", "down")
+    local climb = axis(w, "up", "down", opts.player)
     if o.on_ladder and (climb ~= 0 or o._climbing) and not o.jumping then
       o._climbing = true
       o.vy = climb * opts.speed * 0.7
@@ -91,7 +95,7 @@ abilities.platformer = {
     local max_fall = opts.max_fall
     if o.in_water then
       g, max_fall = g * 0.3, max_fall * 0.25
-      if w.input:pressed("a") or w.input:pressed("up") then o.vy = -opts.jump * 0.55 end
+      if w.input:pressed("a", pl) or w.input:pressed("up", pl) then o.vy = -opts.jump * 0.55 end
     end
     o.vy = math.min(max_fall, o.vy + g * dt)
   end,

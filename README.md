@@ -48,6 +48,10 @@ The Share page makes a play file (`.love`) anyone with LÖVE can run, a
 Windows game (when LuNooka runs on Windows), a cartridge (`.lunooka`) that
 others drop onto LuNooka to open and remix, and GIFs and pictures of play.
 
+Games feel good with `tween`, `freeze`, `flash`, `squash` and `burst`;
+characters talk with `say`, `talk` and `ask`; and up to four friends play
+together on one computer with `down("left", 2)` or `use("move", { player = 2 })`.
+
 ## Download
 
 The newest build, updated after every change:
