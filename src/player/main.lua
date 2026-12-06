@@ -25,11 +25,11 @@ local function load_game()
   local sources = {}
   local seen = {}
   for _, n in ipairs(m.objects or {}) do
-    local t = fs.read("game/code/" .. n .. ".lua")
+    local t = n ~= "Tests" and fs.read("game/code/" .. n .. ".lua")
     if t then sources[#sources + 1] = { name = n, text = t } seen[n] = true end
   end
   for _, n in ipairs(files_in("game/code", "lua")) do
-    if not seen[n] then sources[#sources + 1] = { name = n, text = fs.read("game/code/" .. n .. ".lua") } end
+    if not seen[n] and n ~= "Tests" then sources[#sources + 1] = { name = n, text = fs.read("game/code/" .. n .. ".lua") } end
   end
   local sprites = {}
   for _, n in ipairs(files_in("game/art", "png")) do

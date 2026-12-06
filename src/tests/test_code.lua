@@ -216,6 +216,7 @@ return {
   outline_and_game_fields = function()
     local o = assist.outline({ "function create()", "", "local function helper(a, b)", "function update(dt)" })
     equal(#o, 3)
+    equal(assist.outline({ 'test("jumping", function()' })[1].params, '"jumping"', "tests show up too")
     equal(o[1].event, true)
     equal(o[2].name, "helper")
     local f = assist.game_fields({ { name = "Game", text = "score = 0\nlocal secret = 1\nfunction create()\n  lives = 3\nend" },

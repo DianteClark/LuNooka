@@ -52,6 +52,11 @@ Games feel good with `tween`, `freeze`, `flash`, `squash` and `burst`;
 characters talk with `say`, `talk` and `ask`; and up to four friends play
 together on one computer with `down("left", 2)` or `use("move", { player = 2 })`.
 
+Pause and drag back through the last ten seconds, change the code, and carry
+on from there. Heatmaps show where players went. A Tests file checks your
+game for you (`test`, `wait`, `hold`, `expect`), and jam mode gives you a
+theme and a clock.
+
 ## Download
 
 The newest build, updated after every change:

@@ -256,13 +256,16 @@ function Project:delete_object(name)
 end
 
 -- Every object's code, ready for the engine: { { name, text }, ... }
+-- (The Tests file isn't part of the game, so it's left out.)
 function Project:sources()
   local out = {}
   for _, name in ipairs(self:object_names()) do
-    out[#out + 1] = { name = name, text = self:read_code(name) or "" }
+    if name ~= "Tests" then out[#out + 1] = { name = name, text = self:read_code(name) or "" } end
   end
   return out
 end
+
+function Project:tests_source() return self:read_code("Tests") end
 
 -- Changes whenever a code file changes on disk (for live updates).
 function Project:code_stamp()
