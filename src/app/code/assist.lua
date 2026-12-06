@@ -98,9 +98,10 @@ local function choice_items(kind, ctx)
     for _, n in ipairs(ctx.objects or {}) do
       if n ~= "Game" then list[#list + 1] = { label = n, insert = n, kind = "choice", detail = "object" } end
     end
-  elseif kind == "sprite" or kind == "anim" then
-    for _, n in ipairs((kind == "sprite" and ctx.sprites or ctx.anims) or {}) do
-      list[#list + 1] = { label = n, insert = n, kind = "choice", detail = kind == "sprite" and "sprite" or "animation" }
+  elseif kind == "sprite" or kind == "anim" or kind == "map" then
+    local from = ({ sprite = ctx.sprites, anim = ctx.anims, map = ctx.maps })[kind]
+    for _, n in ipairs(from or {}) do
+      list[#list + 1] = { label = n, insert = n, kind = "choice", detail = kind == "anim" and "animation" or kind }
     end
   else
     for _, n in ipairs(docs.CHOICES[kind] or {}) do

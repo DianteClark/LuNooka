@@ -54,6 +54,7 @@ local function refresh_objects(app)
   S.objects = app.project:object_names()
   S.ctx.objects = S.objects
   S.ctx.sprites = app.project:sprite_names()
+  S.ctx.maps = app.project:map_names()
   local anims, seen = {}, {}
   for _, meta in pairs(app.project:sprite_metas()) do
     for _, a in ipairs(meta.animations or {}) do
@@ -394,6 +395,11 @@ function code.rename(app, old, new)
       changed = changed + count
       save_now(app, name)
     end
+  end
+  -- Things placed on maps are renamed too.
+  for _, mname in ipairs(app.project:map_names()) do
+    local m = app.project:read_map(mname)
+    if m and m:rename_objects(old, new) > 0 then app.project:write_map(mname, m) end
   end
   S.errors[old] = nil
   if S.current == old then S.current = new end

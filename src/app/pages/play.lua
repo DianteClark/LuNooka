@@ -42,6 +42,8 @@ local function new_world(p)
   local w = world.new({
     sources = p:sources(),
     sprites = p:sprites(),
+    maps = p:maps(),
+    start_map = p:start_map(),
     width = p.data.game.width,
     height = p.data.game.height,
     on_print = function(text, from) message(text, "print", from) end,
@@ -145,6 +147,25 @@ function play.art_saved(app)
   if S.world and app.project then S.world:set_sprites(app.project:sprites()) end
 end
 
+-- The Map page saved a map: the one showing gets its new tiles at once.
+-- (Placed objects show up the next time the map starts.)
+function play.map_saved(app)
+  if not (S.world and app.project) then return end
+  local maps = app.project:maps()
+  local w = S.world
+  -- Moved, added or removed things only show when a map starts, so the
+  -- game starts over the next time it's looked at.
+  local function sig(d)
+    local parts = {}
+    for _, o in ipairs(d and d.objects or {}) do parts[#parts + 1] = o.name .. "@" .. o.x .. "," .. o.y end
+    return table.concat(parts, ";")
+  end
+  local start = app.project:start_map()
+  local watched = w.map_name or start
+  if sig(w.maps[watched]) ~= sig(maps[watched]) or w.start_map ~= start then S.restart_when_seen = true end
+  w:set_maps(maps, start)
+end
+
 -- The mistake that stopped the game, if any: { title, text, object, line }.
 function play.current_error()
   return S.world and S.world.error
@@ -156,6 +177,11 @@ function play.update(dt, app)
   check_code(app, dt)
   -- The game only runs while it can be seen.
   local seen = app.page == "play" or S.view_seen
+  if seen and S.restart_when_seen then
+    S.restart_when_seen = false
+    play.restart(app)
+    w = S.world
+  end
   S.view_seen = false
   if not seen then
     S.acc = 0

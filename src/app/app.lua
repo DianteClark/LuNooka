@@ -28,9 +28,7 @@ local pages = {
   play = require("app.pages.play"),
   code = require("app.pages.code"),
   art = require("app.pages.art"),
-  map = coming({ id = "map", title = "Map", icon = "map",
-    blurb = "Paint your levels and place things in them.",
-    points = { "Tile stamps and auto-tiling", "Solid, one-way, ladder and water tiles", "Drop objects right onto the map" } }),
+  map = require("app.pages.map"),
   sound = coming({ id = "sound", title = "Sound", icon = "sound",
     blurb = "Sound effects and music.",
     points = { "One-click effects: jump, coin, explosion…", "Patterns and a piano roll for music",
@@ -64,6 +62,7 @@ local function settle(after)
   if app.project then
     pages.code.save_all(app)
     pages.art.save_all(app)
+    pages.map.save_all(app)
   end
   if app.project and app.project:is_dirty() then
     app.pending = { after = after }
@@ -107,6 +106,7 @@ function app.save()
   if not p then return false end
   pages.code.save_all(app)
   pages.art.save_all(app)
+  pages.map.save_all(app)
   local ok, err = p:save()
   if ok then app.toast("Saved", "success")
   else app.toast("Couldn't save: " .. tostring(err), "danger") end
@@ -179,18 +179,20 @@ local function register_commands()
   add({ id = "file.quit", group = "File", label = "Quit", keys = "ctrl+q", run = function() love.event.quit() end })
 
   add({ id = "edit.undo", group = "Edit", label = "Undo", keys = "ctrl+z",
-    enabled = function() return app.page == "code" or app.page == "art" or (app.project and app.project.history:can_undo()) end,
+    enabled = function() return app.page == "code" or app.page == "art" or app.page == "map" or (app.project and app.project.history:can_undo()) end,
     run = function()
       if app.page == "code" then pages.code.undo() return end
       if app.page == "art" then pages.art.undo(app) return end
+      if app.page == "map" then pages.map.undo(app) return end
       local label = app.project.history:undo()
       if label then app.toast("Undid " .. label:lower(), "info") end
     end })
   add({ id = "edit.redo", group = "Edit", label = "Redo", keys = "ctrl+y",
-    enabled = function() return app.page == "code" or app.page == "art" or (app.project and app.project.history:can_redo()) end,
+    enabled = function() return app.page == "code" or app.page == "art" or app.page == "map" or (app.project and app.project.history:can_redo()) end,
     run = function()
       if app.page == "code" then pages.code.redo() return end
       if app.page == "art" then pages.art.redo(app) return end
+      if app.page == "map" then pages.map.redo(app) return end
       local label = app.project.history:redo()
       if label then app.toast("Redid " .. label:lower(), "info") end
     end })
@@ -267,6 +269,29 @@ local function register_commands()
       checked = function() return pages.art.is_on(t[1]) end, run = function() pages.art.toggle(t[1]) end })
   end
 
+  local function on_map() return app.project ~= nil and app.page == "map" end
+  add({ id = "map.new", group = "Map", label = "New map…", enabled = has_project, run = function()
+    app.go("map")
+    pages.map.new_map()
+  end })
+  for _, t in ipairs(pages.map.TOOLS) do
+    add({ id = "map.tool." .. t.id, group = "Map", label = t.label .. " tool", keys = t.key, enabled = on_map,
+      run = function() pages.map.set_tool(t.id) end })
+  end
+  add({ id = "map.behind", group = "Map", label = "Paint the Behind layer", keys = "1", enabled = on_map,
+    run = function() pages.map.set_layer(1) end })
+  add({ id = "map.ground", group = "Map", label = "Paint the Ground layer", keys = "2", enabled = on_map,
+    run = function() pages.map.set_layer(2) end })
+  add({ id = "map.remove", group = "Map", label = "Remove the chosen thing", keys = "delete", enabled = on_map,
+    run = function() pages.map.delete_selected(app) end })
+  add({ id = "map.remove2", keys = "backspace", hidden = true, enabled = on_map, run = function() pages.map.delete_selected(app) end })
+  add({ id = "map.grid", group = "Map", label = "Tile grid", enabled = on_map,
+    checked = function() return pages.map.is_on("grid") end, run = function() pages.map.toggle("grid") end })
+  add({ id = "map.screen", group = "Map", label = "Show the screen size", enabled = on_map,
+    checked = function() return pages.map.is_on("screen") end, run = function() pages.map.toggle("screen") end })
+  add({ id = "map.zoomin", group = "Map", label = "Zoom in", keys = "=", enabled = on_map, run = function() pages.map.zoom_by(1) end })
+  add({ id = "map.zoomout", group = "Map", label = "Zoom out", keys = "-", enabled = on_map, run = function() pages.map.zoom_by(-1) end })
+
   add({ id = "game.restart", group = "Game", label = "Restart the game", keys = "f5", enabled = has_project,
     run = function()
       if app.page ~= "play" then app.go("play") else pages.play.restart(app) end
@@ -311,6 +336,9 @@ local function menus()
     { "Art", { item("art.new"), { separator = true }, item("art.tool.pencil"), item("art.tool.eraser"), item("art.tool.fill"),
       item("art.tool.picker"), item("art.tool.hitbox"), { separator = true }, item("art.mirror"), item("art.grid"),
       item("art.onion"), { separator = true }, item("art.play"), item("art.prev"), item("art.next") } },
+    { "Map", { item("map.new"), { separator = true }, item("map.tool.paint"), item("map.tool.fill"), item("map.tool.box"),
+      item("map.tool.place"), item("map.tool.select"), { separator = true }, item("map.behind"), item("map.ground"),
+      { separator = true }, item("map.grid"), item("map.screen") } },
     { "Game", { item("game.restart"), item("game.pause"), item("game.step"), { separator = true }, item("game.mute") } },
     { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
   }
@@ -563,6 +591,7 @@ function app.update(dt)
   toast.update(dt)
   pages.code.update(dt, app)
   pages.art.update(dt, app)
+  pages.map.update(dt, app)
   pages.play.update(dt, app)
   settings_timer = settings_timer + dt
   if settings_timer > 2 then
@@ -647,6 +676,7 @@ function app.quit()
   if app.project then
     pages.code.save_all(app)
     pages.art.save_all(app)
+    pages.map.save_all(app)
   end
   window.remember()
   settings.save()
