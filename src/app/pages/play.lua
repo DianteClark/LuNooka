@@ -130,11 +130,28 @@ function play.reload(app)
   end
 end
 
+-- The Code page saved a file: swap it in straight away (or, with
+-- quietly = true, just note that it's been seen).
+function play.code_saved(app, quietly)
+  if not app.project then return end
+  play.ensure(app)
+  S.stamp = app.project:code_stamp()
+  if not quietly then play.reload(app) end
+end
+
+-- The mistake that stopped the game, if any: { title, text, object, line }.
+function play.current_error()
+  return S.world and S.world.error
+end
+
 function play.update(dt, app)
   local w = play.ensure(app)
   if not w then return end
   check_code(app, dt)
-  if app.page ~= "play" then
+  -- The game only runs while it can be seen.
+  local seen = app.page == "play" or S.view_seen
+  S.view_seen = false
+  if not seen then
     S.acc = 0
     return
   end
@@ -236,9 +253,12 @@ local function error_card(area, err, app)
   local c, m = theme.colors, theme.m
   local body = theme.fonts.body
   local width = math.min(area.w - 24, 520 * theme.zoom)
+  local compact = width < 420 * theme.zoom
   local inner_w = width - m.pad * 4
   local _, lines = body:getWrap(err.text or "", inner_w)
-  local h = m.pad * 2 + theme.fonts.heading:getHeight() + 8 + body:getHeight() + 10
+  local _, title_lines = theme.fonts.heading:getWrap(err.title or "", inner_w - 26)
+  local th = #title_lines * (theme.fonts.heading:getHeight() + 2)
+  local h = m.pad * 2 + th + 8 + body:getHeight() + 10
     + (err.code and (theme.fonts.mono:getHeight() + 18) or 0)
     + #lines * body:getHeight() * 1.25 + 14 + m.row + m.pad
   local card = rect.center(area, width, math.min(area.h - 16, h))
@@ -248,9 +268,12 @@ local function error_card(area, err, app)
   ui.block(card, "play:error-card")
   ui.push_clip(card)
   ui.begin_layout(rect.inset(card, m.pad * 2, m.pad), { gap = 6 })
-  local head = ui.next(theme.fonts.heading:getHeight() + 4)
-  ui.icon("bug", head.x + 9, head.y + head.h / 2, 18, c.danger)
-  ui.draw_text(err.title, rect.new(head.x + 26, head.y, head.w - 26, head.h), theme.fonts.heading, c.text, "left")
+  local head = ui.next(th + 4)
+  ui.icon("bug", head.x + 9, head.y + theme.fonts.heading:getHeight() / 2 + 2, 18, c.danger)
+  for i, tl in ipairs(title_lines) do
+    ui.draw_text(tl, rect.new(head.x + 26, head.y + (i - 1) * (theme.fonts.heading:getHeight() + 2), head.w - 26,
+      theme.fonts.heading:getHeight() + 4), theme.fonts.heading, c.text, "left")
+  end
   if err.object then
     ui.label("In " .. err.object .. (err.line and (", line " .. err.line) or ""),
       { font = body, color = theme.page_color("code") })
@@ -263,15 +286,16 @@ local function error_card(area, err, app)
   end
   ui.paragraph(err.text or "", { color = c.text_muted })
   ui.space(4)
-  local row = ui.row({ 1, "130", "120" })
-  if err.object and app.project and ui.button("Open the file", { rect = row[2], icon = "code", id = "play:open-file",
-    tooltip = "Opens " .. err.object .. ".lua in your text editor. Save it and the game updates." }) then
-    love.system.openURL("file://" .. love.filesystem.getSaveDirectory() .. "/" .. app.project:code_path(err.object))
+  local row = compact and ui.row({ 1, 1 }) or ui.row({ 1, "130", "120" })
+  if compact then row = { nil, row[1], row[2] } end
+  if err.object and app.project and ui.button("Show me", { rect = row[2], icon = "code", id = "play:open-file",
+    tooltip = "Opens " .. err.object .. " on the Code page, at this line" }) then
+    require("app.pages.code").open(app, err.object, err.line)
   end
   if ui.button("Restart", { rect = row[3], icon = "restart", variant = "primary", color = c.coral, id = "play:err-restart" }) then
     play.restart(app)
   end
-  if ui.button("Copy", { rect = row[1], variant = "ghost", id = "play:copy", align = "left",
+  if row[1] and ui.button("Copy", { rect = row[1], variant = "ghost", id = "play:copy", align = "left",
     tooltip = "Copy the details, to ask for help" }) then
     love.system.setClipboardText((err.object or "?") .. ", line " .. tostring(err.line) .. ": " .. tostring(err.raw))
     app.toast("Copied", "info")
@@ -435,6 +459,9 @@ local function inspector(r, app)
     theme.fonts.heading, c.text, "left")
   if o._dead then
     ui.draw_text("gone", head, f, c.text_faint, "right")
+  elseif ui.button("Code", { rect = rect.new(head.x + head.w - 72 * theme.zoom, head.y, 72 * theme.zoom, head.h),
+    icon = "code", variant = "ghost", id = "play:goto-code", tooltip = "See " .. o.name .. "'s code" }) then
+    require("app.pages.code").open(app, o.name)
   end
   if #o._abilities > 0 then
     local list = {}
@@ -558,6 +585,41 @@ local function side_panel(r, app)
   ui.push_clip(inner)
   if S.side_tab == 1 then inspector(inner, app) else messages_panel(inner) end
   ui.pop_clip()
+end
+
+-- A smaller view of the running game, for beside the code.
+function play.draw_view(r, app)
+  local w = play.ensure(app)
+  if not w then return end
+  S.view_seen = true
+  local m, c = theme.m, theme.colors
+  local inner = rect.copy(r)
+  local bar = rect.cut_top(inner, m.row)
+  rect.cut_top(inner, m.gap)
+  local b = rect.cut_left(bar, m.row)
+  if ui.icon_button("restart", { rect = b, id = "view:restart", framed = true, tooltip = "Restart (F5)" }) then
+    play.restart(app)
+  end
+  rect.cut_left(bar, 4)
+  b = rect.cut_left(bar, m.row)
+  if ui.icon_button(S.running and "pause" or "play", { rect = b, id = "view:pause", framed = true,
+    tooltip = S.running and "Pause (F6)" or "Resume (F6)", disabled = w.error ~= nil }) then
+    play.toggle_pause()
+  end
+  rect.cut_left(bar, 4)
+  b = rect.cut_left(bar, m.row)
+  if ui.icon_button(S.muted and "mute" or "volume", { rect = b, id = "view:mute", framed = true,
+    tooltip = S.muted and "Sound is off" or "Sound is on" }) then
+    play.toggle_mute()
+  end
+  local open = rect.cut_right(bar, 92 * theme.zoom)
+  if ui.button("Bigger", { rect = open, icon = "external", id = "view:open", variant = "ghost",
+    tooltip = "Open the Play page, with Look inside and Messages" }) then
+    app.go("play")
+  end
+  local n = #w.things
+  ui.draw_text(n .. (n == 1 and " thing" or " things"), bar, theme.fonts.small, c.text_faint, "center")
+  game_view(inner, app)
 end
 
 function play.draw(r, app)

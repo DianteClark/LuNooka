@@ -110,6 +110,17 @@ return {
     equal(w.error.code, "  scroe = scroe + 1")
   end,
 
+  unreadable_code_gives_an_empty_world = function()
+    local w = make({ Game = 'function create(', Coin = '' })
+    check(w.error)
+    equal(#w.things, 0)
+    equal(w.api.count("Coin"), 0)
+    w:step()
+    check(w:reload({ { name = "Game", text = 'function create() spawn("Coin", 1, 1) end' }, { name = "Coin", text = "" } }))
+    equal(w.error, nil, "fixing it starts the game")
+    equal(w.api.count("Coin"), 1)
+  end,
+
   missing_end_is_explained = function()
     local w = make({ Game = 'function create()\n  x = 1\n' })
     check(w.error)

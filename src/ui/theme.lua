@@ -108,6 +108,12 @@ function theme.apply(name, zoom)
   for k, v in pairs(METRICS) do theme.m[k] = math.floor(v * theme.zoom + 0.5) end
 end
 
+-- A font at any size (scaled by the interface size): theme.font("mono", 15).
+-- kinds: regular, medium, semibold, mono, mono_bold, mono_italic
+function theme.font(kind, size)
+  return make_font(kind, math.floor(size * theme.zoom + 0.5))
+end
+
 -- The colour of a page (for its tab and highlights).
 function theme.page_color(page)
   return theme.colors[theme.page_colors[page] or "accent"] or theme.colors.accent

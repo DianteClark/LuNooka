@@ -202,6 +202,49 @@ function Project:object_names()
   return out
 end
 
+function Project:has_object(name)
+  return fs.getInfo(self:code_path(name), "file") ~= nil
+end
+
+-- Makes a new object with this code. Returns true, or nil and a message.
+function Project:add_object(name, text)
+  if not project.valid_name(name) then
+    return nil, "a name needs letters (and maybe numbers or _), with no spaces"
+  end
+  if self:has_object(name) then return nil, "there's already an object called " .. name end
+  local ok, err = self:write_code(name, text)
+  if not ok then return nil, err end
+  local list = self.data.objects
+  local seen = false
+  for _, n in ipairs(list) do if n == name then seen = true end end
+  if not seen then list[#list + 1] = name end
+  return self:save()
+end
+
+function Project:rename_object(old, new)
+  if old == "Game" then return nil, "the Game always keeps its name" end
+  if not project.valid_name(new) then return nil, "a name needs letters (and maybe numbers or _), with no spaces" end
+  if self:has_object(new) and old:lower() ~= new:lower() then return nil, "there's already an object called " .. new end
+  local text = self:read_code(old)
+  if not text then return nil, "couldn't read " .. old end
+  local ok, err = self:write_code(new, text)
+  if not ok then return nil, err end
+  if old ~= new then fs.remove(self:code_path(old)) end
+  fs.remove(self:code_path(old) .. ".bak")
+  for i, n in ipairs(self.data.objects) do if n == old then self.data.objects[i] = new end end
+  return self:save()
+end
+
+function Project:delete_object(name)
+  if name == "Game" then return nil, "every game needs its Game" end
+  fs.remove(self:code_path(name))
+  fs.remove(self:code_path(name) .. ".bak")
+  for i = #self.data.objects, 1, -1 do
+    if self.data.objects[i] == name then table.remove(self.data.objects, i) end
+  end
+  return self:save()
+end
+
 -- Every object's code, ready for the engine: { { name, text }, ... }
 function Project:sources()
   local out = {}
