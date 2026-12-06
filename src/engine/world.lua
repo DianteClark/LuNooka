@@ -29,8 +29,8 @@ world.STEP = 1 / 60
 world.GAME = "Game"
 
 -- The values every thing starts with, in the order the inspector shows them.
-world.FIELDS = { "x", "y", "w", "h", "vx", "vy", "color", "shape", "solid", "ghost", "visible",
-  "layer", "angle", "scale", "alpha", "flip", "on_floor", "on_wall", "on_ceiling" }
+world.FIELDS = { "x", "y", "w", "h", "vx", "vy", "color", "shape", "sprite", "anim", "frame", "solid", "ghost",
+  "visible", "layer", "angle", "scale", "alpha", "flip", "on_floor", "on_wall", "on_ceiling" }
 
 local DEFAULT_COLORS = { "coral", "sky", "yellow", "mint", "lavender", "orange", "pink", "teal" }
 world.DEFAULT_COLORS = DEFAULT_COLORS
@@ -99,11 +99,46 @@ function world.new(opts)
     input = Input.new(),
     time_limit = opts.time_limit or 1,
     draw_alpha = 1,
+    sprites = {},
     env_owner = setmetatable({}, { __mode = "k" }),
   }, World)
   w.api = w:make_api()
+  w:set_sprites(opts.sprites)
   w:load(opts.sources or {})
   return w
+end
+
+-- The game's art: { Name = { meta = sprite meta, strip = ImageData } }.
+-- Pictures are made for drawing only when there's a screen to draw on.
+function World:set_sprites(list)
+  self.sprites = {}
+  for name, s in pairs(list or {}) do
+    local e = { meta = s.meta }
+    if love.graphics and s.strip then
+      e.image = love.graphics.newImage(s.strip)
+      e.image:setFilter("nearest", "nearest")
+      e.quads = {}
+      for i = 1, s.meta.frames or 1 do
+        e.quads[i] = love.graphics.newQuad((i - 1) * s.meta.w, 0, s.meta.w, s.meta.h, e.image:getDimensions())
+      end
+    end
+    self.sprites[name] = e
+  end
+end
+
+-- The frames an animation covers: from, to.
+function World:anim_range(meta, anim)
+  local n = meta.frames or 1
+  if anim == "auto" or anim == nil then
+    if meta.animations and meta.animations[1] then anim = meta.animations[1].name else return 1, n end
+  end
+  for _, a in ipairs(meta.animations or {}) do
+    if a.name == anim then
+      local from = math.max(1, math.min(n, a.from))
+      return from, math.max(from, math.min(n, a.to))
+    end
+  end
+  return nil
 end
 
 -- Compiles every object's code. Returns true, or false (and sets w.error).
@@ -213,6 +248,7 @@ function World:spawn_thing(name, x, y, fields)
     x = tonumber(x) or 0, y = tonumber(y) or 0, w = 16, h = 16, vx = 0, vy = 0,
     color = def.color, shape = "box", solid = false, ghost = false, visible = true,
     layer = 0, angle = 0, scale = 1, alpha = 1, flip = false,
+    anim = "auto", frame = 1, anim_speed = 1,
     on_floor = false, on_wall = false, on_ceiling = false,
     _bound = {}, _abilities = {}, _initial = {},
   }, Thing)
@@ -233,6 +269,19 @@ function World:spawn_thing(name, x, y, fields)
   rawset(o, "_starting", nil)
   if type(fields) == "table" then
     for k, v in pairs(fields) do o[k] = v end
+  end
+  -- A sprite gives the thing its size (its hitbox), unless the code set one.
+  local spr = type(o.sprite) == "string" and self.sprites[o.sprite]
+  if type(o.sprite) == "string" and not spr then
+    local s = errors.suggest(o.sprite, self:sprite_names())
+    fail("there's no sprite called \"" .. o.sprite .. "\"" .. (s and (". Did you mean \"" .. s .. "\"?") or
+      ". Draw one on the Art page"))
+  end
+  if spr then
+    local given = type(fields) == "table" and fields or {}
+    local hb = spr.meta.hitbox or { w = spr.meta.w, h = spr.meta.h }
+    if o._initial.w == nil and given.w == nil then o.w = hb.w end
+    if o._initial.h == nil and given.h == nil then o.h = hb.h end
   end
   if type(rawget(o, "create")) == "function" then o.create() end
   return o
@@ -376,6 +425,7 @@ function World:run_frame(dt)
   end
 
   call_event(self.game, "update", dt)
+  self:animate(dt)
   for _, o in ipairs(self.things) do
     if not o._dead then
       for _, a in ipairs(o._abilities) do
@@ -431,6 +481,34 @@ function World:run_frame(dt)
     c.ox, c.oy = (love.math.random() * 2 - 1) * p, (love.math.random() * 2 - 1) * p
   else
     c.ox, c.oy = 0, 0
+  end
+end
+
+function World:sprite_names()
+  local out = {}
+  for k in pairs(self.sprites) do out[#out + 1] = k end
+  table.sort(out)
+  return out
+end
+
+-- Moves sprite animations along.
+function World:animate(dt)
+  for _, o in ipairs(self.things) do
+    local spr = o.sprite and self.sprites[o.sprite]
+    if spr and o.anim then
+      if o._anim ~= o.anim then o._anim, o._anim_t = o.anim, 0 end
+      local from, to = self:anim_range(spr.meta, o.anim)
+      if not from then
+        local names = {}
+        for _, a in ipairs(spr.meta.animations or {}) do names[#names + 1] = a.name end
+        local s = errors.suggest(tostring(o.anim), names)
+        fail(o.name .. "'s sprite " .. o.sprite .. " has no animation called \"" .. tostring(o.anim) .. "\"" ..
+          (s and (". Did you mean \"" .. s .. "\"?") or (#names > 0 and (". It has: " .. table.concat(names, ", ")) or
+          ". Add one on the Art page")))
+      end
+      o._anim_t = (o._anim_t or 0) + dt * (spr.meta.fps or 8) * (tonumber(o.anim_speed) or 1)
+      o.frame = from + math.floor(o._anim_t) % (to - from + 1)
+    end
   end
 end
 
@@ -728,7 +806,7 @@ function World:make_api()
     __newindex = function(_, k, v) w.camera[k] = v end,
   })
   setmetatable(api, { __index = function(_, k)
-    if k == "time" then return w.time elseif k == "frame" then return w.frame end
+    if k == "time" then return w.time elseif k == "ticks" then return w.frame end
   end })
   return api
 end
@@ -744,8 +822,21 @@ function World:font()
 end
 
 function World:draw_thing(o)
-  local col = palette.resolve(o.color) or palette.colors.white
   local lg = love.graphics
+  local spr = o.sprite and self.sprites[o.sprite]
+  if spr and spr.image then
+    -- The hitbox's middle sits on x, y; the picture is drawn around it.
+    local m = spr.meta
+    local hb = m.hitbox or { x = 0, y = 0, w = m.w, h = m.h }
+    local f = math.max(1, math.min(#spr.quads, math.floor(tonumber(o.frame) or 1)))
+    local tint = o.tint and palette.resolve(o.tint) or { 1, 1, 1 }
+    lg.setColor(tint[1], tint[2], tint[3], self.draw_alpha)
+    local sx = o.scale * (o.flip and -1 or 1)
+    lg.draw(spr.image, spr.quads[f], math.floor(o.x + 0.5), math.floor(o.y + 0.5), math.rad(o.angle), sx, o.scale,
+      hb.x + hb.w / 2, hb.y + hb.h / 2)
+    return
+  end
+  local col = palette.resolve(o.color) or palette.colors.white
   lg.setColor(col[1], col[2], col[3], (col[4] or 1) * self.draw_alpha)
   local sw, sh = o.w * o.scale, o.h * o.scale
   lg.push()

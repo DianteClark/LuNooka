@@ -57,7 +57,7 @@ add("function", "every", { "seconds", "fn" }, "Runs a function over and over, ev
   "every(1, function()\n  spawn(\"Enemy\", 0, 50)\nend)", "Time")
 add("function", "cancel", { "timer" }, "Stops a timer made by after() or every().", "cancel(spawner)", "Time")
 add("value", "time", nil, "Seconds since the game started.", "y = 50 + sin(time * 3) * 10", "Time")
-add("value", "frame", nil, "How many frames since the game started.", "if frame % 60 == 0 then ... end", "Time")
+add("value", "ticks", nil, "How many frames since the game started (60 a second).", "if ticks % 60 == 0 then ... end", "Time")
 
 -- Buttons.
 add("function", "down", { "button" }, "True while a button is held. Buttons: left, right, up, down, a, b, start (or any key, like \"space\").",
@@ -119,6 +119,11 @@ local FIELD_ABOUT = {
   vy = "Speed down, in pixels per second (negative is up).",
   color = "Its colour, by name (\"coral\") or \"#ff8800\".",
   shape = "\"box\" or \"circle\".",
+  sprite = "The name of a sprite from the Art page, to draw instead of a shape. Its hitbox sets the size.",
+  anim = "Which animation the sprite plays, like \"run\". false stops it, so `frame` decides.",
+  frame = "Which frame of the sprite is showing (1 is the first).",
+  anim_speed = "How fast the animation plays (2 is twice as fast).",
+  tint = "A colour to tint the sprite with.",
   solid = "true makes other things stop when they bump into it, like a floor or a wall.",
   ghost = "true lets it pass through solid things.",
   visible = "false hides it.",
@@ -133,7 +138,8 @@ local FIELD_ABOUT = {
   name = "Which object it was made from, like \"Coin\".",
   id = "A number that's different for every thing.",
 }
-docs.FIELD_ORDER = { "x", "y", "w", "h", "vx", "vy", "color", "shape", "solid", "ghost", "visible", "layer",
+docs.FIELD_ORDER = { "x", "y", "w", "h", "vx", "vy", "color", "shape", "sprite", "anim", "frame", "anim_speed",
+  "tint", "solid", "ghost", "visible", "layer",
   "angle", "scale", "alpha", "flip", "on_floor", "on_wall", "on_ceiling", "name", "id" }
 for _, f in ipairs(docs.FIELD_ORDER) do add("field", f, nil, FIELD_ABOUT[f], nil, "Its values") end
 docs.GAME_FIELDS = {
@@ -157,7 +163,8 @@ docs.STRING_ARGS = {
   circle = { nil, nil, nil, "color" }, line = { nil, nil, nil, nil, "color" },
 }
 -- Values that take a name in quotes: color = "...".
-docs.STRING_FIELDS = { color = "color", background = "color", shape = "shape", target = "object" }
+docs.STRING_FIELDS = { color = "color", background = "color", shape = "shape", target = "object",
+  sprite = "sprite", anim = "anim", tint = "color" }
 
 docs.CHOICES = {
   ability = abilities.ORDER,

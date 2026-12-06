@@ -126,6 +126,72 @@ return function(ui)
     box("line", 5, 5, 9, 9.5, 1.5)
     line(3, 11, 2, 11, 2, 2, 10.5, 2, 10.5, 3)
   end
+  draw.pencil = function()
+    poly("fill", 3, 13, 3.5, 10, 11, 2.5, 13.5, 5, 6, 12.5)
+  end
+  draw.eraser = function()
+    poly("line", 2.5, 10.5, 8.5, 4.5, 13.5, 9.5, 9.5, 13.5, 5.5, 13.5)
+    line(5.5, 7.5, 10.5, 12.5)
+    line(9.5, 13.5, 14, 13.5)
+  end
+  draw.bucket = function()
+    poly("line", 2.5, 7.5, 7.5, 2.5, 12.5, 7.5, 7.5, 12.5)
+    line(2.5, 7.5, 12.5, 7.5)
+    circle("fill", 13.5, 11.5, 1.6)
+  end
+  draw.line_tool = function() line(3, 13, 13, 3) circle("fill", 3, 13, 1.6) circle("fill", 13, 3, 1.6) end
+  draw.rect_tool = function() box("line", 2.5, 3.5, 11, 9, 1) end
+  draw.ellipse_tool = function()
+    local pts = {}
+    for i = 0, 24 do
+      local t = i / 24 * math.pi * 2
+      pts[#pts + 1], pts[#pts + 2] = 8 + math.cos(t) * 5.8, 8 + math.sin(t) * 4.3
+    end
+    line(unpack(pts))
+  end
+  draw.picker = function()
+    line(3, 13, 9, 7)
+    poly("fill", 8, 5, 11, 2, 14, 5, 11, 8)
+  end
+  draw.move = function()
+    line(8, 1.5, 8, 14.5)
+    line(1.5, 8, 14.5, 8)
+    line(6, 3.5, 8, 1.5, 10, 3.5)
+    line(6, 12.5, 8, 14.5, 10, 12.5)
+    line(3.5, 6, 1.5, 8, 3.5, 10)
+    line(12.5, 6, 14.5, 8, 12.5, 10)
+  end
+  draw.hitbox = function()
+    for i = 0, 3 do
+      line(2.5 + i * 3, 2.5, 3.8 + i * 3, 2.5)
+      line(2.5 + i * 3, 13.5, 3.8 + i * 3, 13.5)
+      line(2.5, 2.5 + i * 3, 2.5, 3.8 + i * 3)
+      line(13.5, 2.5 + i * 3, 13.5, 3.8 + i * 3)
+    end
+    circle("fill", 8, 8, 1.8)
+  end
+  draw.mirror = function()
+    line(8, 1.5, 8, 14.5)
+    poly("fill", 6, 4, 6, 12, 1.5, 12)
+    poly("line", 10, 4, 10, 12, 14.5, 12)
+  end
+  draw.grid = function()
+    box("line", 2.5, 2.5, 11, 11, 1)
+    line(6.2, 2.5, 6.2, 13.5)
+    line(9.8, 2.5, 9.8, 13.5)
+    line(2.5, 6.2, 13.5, 6.2)
+    line(2.5, 9.8, 13.5, 9.8)
+  end
+  draw.onion = function()
+    box("line", 1.5, 4.5, 8, 8, 1.5)
+    box("fill", 6.5, 3.5, 8, 8, 1.5)
+  end
+  draw.swap = function()
+    line(4, 5, 12, 5)
+    line(10, 3, 12, 5, 10, 7)
+    line(12, 11, 4, 11)
+    line(6, 9, 4, 11, 6, 13)
+  end
   draw.edit = function() -- a pencil
     poly("line", 3, 13, 3.5, 10, 11, 2.5, 13.5, 5, 6, 12.5)
     line(9.5, 4, 12, 6.5)

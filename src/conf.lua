@@ -18,6 +18,5 @@ function love.conf(t)
   if testing then
     t.modules.graphics = false
     t.modules.font = false
-    t.modules.image = false
   end
 end

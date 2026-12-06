@@ -2,6 +2,8 @@
 --
 --   projects/<slug>/project.lua    name, dates, format, game size, object order
 --   projects/<slug>/code/<Name>.lua one file per object ("Game" starts first)
+--   projects/<slug>/art/<Name>.png  a sprite's frames, side by side
+--   projects/<slug>/art/<Name>.lua  its hitbox, animations and tile kinds
 --
 -- The slug (folder name) never changes after creation, so renaming a
 -- project is just changing its name.
@@ -9,6 +11,7 @@ local serialize = require("util.serialize")
 local files = require("util.files")
 local History = require("core.history")
 local starter = require("core.starter")
+local Sprite = require("core.sprite")
 local info = require("version")
 
 local fs = love.filesystem
@@ -17,6 +20,7 @@ local project = {
   ROOT = "projects",
   FORMAT = 1,
   CODE = "code",
+  ART = "art",
 }
 
 local Project = {}
@@ -262,6 +266,94 @@ function Project:code_stamp()
     parts[#parts + 1] = name .. "=" .. (info and ((info.modtime or 0) .. "/" .. (info.size or 0)) or "-")
   end
   return table.concat(parts, ";")
+end
+
+-- ------------------------------------------------------------------- art ---
+
+function Project:art_path(name, ext)
+  return project.path(self.slug, project.ART .. "/" .. name .. "." .. (ext or "png"))
+end
+
+function Project:sprite_names()
+  local out = {}
+  for _, f in ipairs(fs.getDirectoryItems(project.path(self.slug, project.ART))) do
+    local name = f:match("^(.+)%.png$")
+    if name and project.valid_name(name) then out[#out + 1] = name end
+  end
+  table.sort(out, function(a, b) return a:lower() < b:lower() end)
+  return out
+end
+
+function Project:has_sprite(name)
+  return fs.getInfo(self:art_path(name), "file") ~= nil
+end
+
+-- Loads a sprite, or nil and a message.
+function Project:read_sprite(name)
+  local ok, strip = pcall(love.image.newImageData, self:art_path(name))
+  if not ok then return nil, "couldn't read " .. name .. ".png" end
+  local meta = serialize.decode(files.read(self:art_path(name, "lua")) or "") or {}
+  return Sprite.from_strip(strip, meta)
+end
+
+function Project:write_sprite(name, sprite)
+  if not project.valid_name(name) then return nil, "names can only have letters, numbers and _" end
+  local png = sprite:to_strip():encode("png")
+  local ok, err = files.write(self:art_path(name), png:getString())
+  if not ok then return nil, err end
+  return files.write(self:art_path(name, "lua"), serialize.encode(sprite:meta()))
+end
+
+function Project:add_sprite(name, w, h)
+  if not project.valid_name(name) then
+    return nil, "a name needs letters (and maybe numbers or _), with no spaces"
+  end
+  if self:has_sprite(name) then return nil, "there's already a sprite called " .. name end
+  local s = Sprite.new(w, h)
+  local ok, err = self:write_sprite(name, s)
+  if not ok then return nil, err end
+  return s
+end
+
+function Project:rename_sprite(old, new)
+  if not project.valid_name(new) then return nil, "a name needs letters (and maybe numbers or _), with no spaces" end
+  if self:has_sprite(new) and old:lower() ~= new:lower() then return nil, "there's already a sprite called " .. new end
+  local s, err = self:read_sprite(old)
+  if not s then return nil, err end
+  local ok, werr = self:write_sprite(new, s)
+  if not ok then return nil, werr end
+  if old ~= new then self:delete_sprite(old) end
+  return true
+end
+
+function Project:delete_sprite(name)
+  for _, ext in ipairs({ "png", "lua" }) do
+    fs.remove(self:art_path(name, ext))
+    fs.remove(self:art_path(name, ext) .. ".bak")
+  end
+  return true
+end
+
+-- Every sprite's details, without loading the pictures: { Name = meta }.
+function Project:sprite_metas()
+  local out = {}
+  for _, name in ipairs(self:sprite_names()) do
+    out[name] = serialize.decode(files.read(self:art_path(name, "lua")) or "") or {}
+  end
+  return out
+end
+
+-- Every sprite, for the engine: { Name = { meta = ..., strip = ImageData } }
+function Project:sprites()
+  local out = {}
+  for _, name in ipairs(self:sprite_names()) do
+    local ok, strip = pcall(love.image.newImageData, self:art_path(name))
+    if ok then
+      local meta = serialize.decode(files.read(self:art_path(name, "lua")) or "") or {}
+      out[name] = { meta = Sprite.from_strip(strip, meta):meta(), strip = strip }
+    end
+  end
+  return out
 end
 
 -- The project's folder on disk, for "Show in folder".

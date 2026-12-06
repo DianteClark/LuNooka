@@ -10,6 +10,7 @@ local FILES = {
   "tests.test_project",
   "tests.test_engine",
   "tests.test_code",
+  "tests.test_art",
 }
 
 local function show(v)

@@ -4,7 +4,7 @@ A cozy, code-first 2D game maker. Write your game's objects in Lua, give them
 ready-made abilities with `use(...)`, and draw, map, score and share it all in
 one place.
 
-LuNooka is young: the engine and the Play and Code pages work; the Art,
+LuNooka is young: the engine and the Play, Code and Art pages work; the
 Map, Sound and Share pages are on their way.
 
 ## How a game works
@@ -30,6 +30,11 @@ type. It suggests names as you go (events, abilities, sounds, colours,
 objects, `game.` values), explains every function, points out mistakes on
 their line in plain words, and lets you drag numbers to tune the game live.
 It has many cursors, find and replace, and search across every object.
+
+The Art page draws sprites pixel by pixel: pencil, eraser, fill, lines,
+boxes, circles, mirror drawing, frames with onion skin, named animations and
+a hitbox. Use one with `sprite = "Hero"` and play an animation with
+`anim = "run"`.
 
 ## Download
 
