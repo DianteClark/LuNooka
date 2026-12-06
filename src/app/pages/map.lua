@@ -399,6 +399,23 @@ local function canvas(r, app, m)
     lg.rectangle("line", ox + 0.5, oy + 0.5, gw * z, gh * z)
     lg.setLineWidth(1)
   end
+  -- Where players went while you played: warm colours where they spent time.
+  if S.heat then
+    local h = require("app.pages.play").heat_for(name)
+    if h then
+      local most = 1
+      for _, v in pairs(h.cells) do if v > most then most = v end end
+      for key, v in pairs(h.cells) do
+        local hx, hy = key:match("^(-?%d+),(-?%d+)$")
+        hx, hy = tonumber(hx), tonumber(hy)
+        if hx then
+          local k = math.min(1, (v / most) ^ 0.5)
+          lg.setColor(1, 0.35 + 0.55 * (1 - k), 0.2, 0.15 + 0.55 * k)
+          lg.rectangle("fill", ox + hx * h.cell * z, oy + hy * h.cell * z, h.cell * z, h.cell * z)
+        end
+      end
+    end
+  end
   for i, o in ipairs(m.objects) do draw_object(o, ox, oy, z, S.selected == i) end
   -- Previews under the mouse.
   if hovered and not panning then
@@ -494,12 +511,13 @@ local function toolbar(r, app, m)
     end
   end
   rect.cut_left(x, 10)
-  local lr = rect.cut_left(x, 150 * theme.zoom)
+  local lr = rect.cut_left(x, 136 * theme.zoom)
   local sel, ch = ui.tabs("map:layer", { "Behind", "Ground" }, S.layer, { rect = lr, color = theme.page_color("map") })
   if ch then S.layer = sel end
   ui.interact(ui.id("map:layer-tip"), rect.new(lr.x, lr.y, 1, 1))
   rect.cut_left(x, 8)
-  for _, tg in ipairs({ { "grid", "grid", "Show the tile grid" }, { "screen", "eye", "Show the size of the game's screen" } }) do
+  for _, tg in ipairs({ { "grid", "grid", "Show the tile grid" }, { "screen", "eye", "Show the size of the game's screen" },
+    { "heat", "sparkle", "Playtest heat: where players went while you played" } }) do
     local b = rect.cut_left(x, mm.row)
     rect.cut_left(x, 2)
     if ui.button("", { rect = b, icon = tg[2], id = "mtog:" .. tg[1], variant = S[tg[1]] and "primary" or "ghost",
@@ -510,11 +528,8 @@ local function toolbar(r, app, m)
     S.dialog = { kind = "size", w = tostring(m.w), h = tostring(m.h) }
   end
   rect.cut_right(x, 2)
-  if ui.icon_button("search", { rect = rect.cut_right(x, mm.row), id = "map:fit", tooltip = "Fit to the space" }) then S.zoom = nil end
-  rect.cut_right(x, 2)
-  if ui.icon_button("plus", { rect = rect.cut_right(x, mm.row), id = "map:zin", tooltip = "Zoom in" }) then mapp.zoom_by(1) end
-  rect.cut_right(x, 2)
-  if ui.icon_button("minus", { rect = rect.cut_right(x, mm.row), id = "map:zout", tooltip = "Zoom out" }) then mapp.zoom_by(-1) end
+  if ui.icon_button("search", { rect = rect.cut_right(x, mm.row), id = "map:fit", tooltip = "Fit to the space (the mouse wheel zooms)" }) then S.zoom = nil end
+
 end
 
 -- ----------------------------------------------------------- right panel ---
@@ -601,6 +616,19 @@ local function right_panel(r, app, m)
       if count > 0 then ui.draw_text("×" .. count, rect.new(row.x, row.y, row.w - 8, row.h), theme.fonts.small, c.text_faint, "right") end
       if hovered then ui.set_cursor("hand") end
       if clicked then S.object, S.tool = name, "place" end
+    end
+  end
+
+  -- Heat from playtests.
+  if S.heat then
+    ui.space(8)
+    local h = require("app.pages.play").heat_for(S.current)
+    local row = ui.row({ 1, "90" })
+    ui.draw_text(h and "Warm: where players spent time" or "Play this map to see where players go",
+      row[1], theme.fonts.small, c.text_muted, "left")
+    if h and ui.button("Forget", { rect = row[2], variant = "ghost", id = "heat:clear",
+      tooltip = "Start the heat again from nothing" }) then
+      require("app.pages.play").clear_heat(app, S.current)
     end
   end
 

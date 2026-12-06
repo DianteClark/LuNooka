@@ -687,6 +687,80 @@ function World:find_contacts()
   end
 end
 
+-- ---------------------------------------------------------------- rewind ---
+-- A snapshot is the state of every thing's values, the timers and the
+-- camera at one moment. Going back puts them all back. (Plain values go
+-- back; `local` variables inside a thing's code don't.)
+
+local function copy_values(t)
+  local c = {}
+  for k, v in pairs(t) do
+    local tv = type(v)
+    if tv ~= "function" and k ~= "_bound" and k ~= "_env" and k ~= "_world" then
+      if tv == "table" and getmetatable(v) == nil and k:sub(1, 1) ~= "_" then
+        -- Small lists of the thing's own (like an inventory) are copied too.
+        local inner = {}
+        for k2, v2 in pairs(v) do inner[k2] = v2 end
+        c[k] = { __copy = inner }
+      else
+        c[k] = v
+      end
+    end
+  end
+  return c
+end
+
+local function put_back(t, c)
+  for k, v in pairs(t) do
+    if type(v) ~= "function" and c[k] == nil and k ~= "_bound" and k ~= "_env" and k ~= "_world" then t[k] = nil end
+  end
+  for k, v in pairs(c) do
+    if type(v) == "table" and v.__copy then
+      local inner = {}
+      for k2, v2 in pairs(v.__copy) do inner[k2] = v2 end
+      t[k] = inner
+    else
+      t[k] = v
+    end
+  end
+end
+
+function World:snapshot()
+  local snap = { time = self.time, frame = self.frame, things = {}, timers = {}, map_name = self.map_name,
+    camera = { x = self.camera.x, y = self.camera.y }, game = self.game and copy_values(self.game) }
+  for i, o in ipairs(self.things) do
+    if not o._dead then snap.things[#snap.things + 1] = { ref = o, values = copy_values(o) } end
+  end
+  for i, t in ipairs(self.timers) do snap.timers[i] = { ref = t, left = t.left, cancelled = t.cancelled } end
+  return snap
+end
+
+function World:restore(snap)
+  self.time, self.frame = snap.time, snap.frame
+  self.camera.x, self.camera.y = snap.camera.x, snap.camera.y
+  self.camera.shake_time = 0
+  if self.game and snap.game then put_back(self.game, snap.game) end
+  self.things, self.by_id, self.spawned = {}, {}, {}
+  for _, e in ipairs(snap.things) do
+    put_back(e.ref, e.values)
+    e.ref._dead = nil
+    self.things[#self.things + 1] = e.ref
+    self.by_id[e.ref.id] = e.ref
+  end
+  self.timers = {}
+  for _, t in ipairs(snap.timers) do
+    t.ref.left, t.ref.cancelled = t.left, t.cancelled
+    self.timers[#self.timers + 1] = t.ref
+  end
+  if snap.map_name ~= self.map_name and snap.map_name and self.maps[snap.map_name] then
+    self.map = Map.from_data(self.maps[snap.map_name])
+    self.map_name = snap.map_name
+  end
+  self.contacts, self.particles, self.tweens, self.frozen = {}, {}, {}, 0
+  dialogue.reset(self)
+  self.error = nil
+end
+
 -- ---------------------------------------------------------- live changes ---
 
 -- Swaps in new code while the game keeps running: things keep their
