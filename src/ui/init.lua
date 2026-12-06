@@ -295,6 +295,8 @@ function ui.tooltip(text, id)
 end
 
 function ui.draw_tooltip()
+  -- No tooltips over an open menu.
+  if ui.menu_open and ui.menu_open() then tooltip.seen = false end
   if not tooltip.seen then
     tooltip.id, tooltip.time, tooltip.text = nil, 0, nil
     return

@@ -106,6 +106,7 @@ function world.new(opts)
   w.api = w:make_api()
   w:set_sprites(opts.sprites)
   w:set_maps(opts.maps, opts.start_map)
+  w.sounds = opts.sounds or {}
   w:load(opts.sources or {})
   return w
 end
@@ -233,6 +234,8 @@ function World:start()
   self.want_restart = false
   self.game = nil
   self.map, self.map_name, self.want_map = nil, nil, nil
+  if self.music_name then sfx.stop_music() end
+  self.music_name = nil
   if self.broken then return end -- the code has a typing mistake: nothing can run
   self.error = nil
   self.input:release_all()
@@ -509,6 +512,16 @@ function World:step(dt)
   self:flush()
   if self.want_map and not self.error then self:change_map() end
   if self.want_restart and not self.error then self:start() end
+end
+
+-- Music that should be playing, playing again (after a pause, say).
+function World:resume_music()
+  local own = self.music_name and self.sounds[self.music_name]
+  if own and own.kind == "song" and not self.muted then sfx.music(own.song) end
+end
+
+function World:pause_music()
+  if self.music_name then sfx.stop_music() end
 end
 
 function World:change_map()
@@ -883,15 +896,40 @@ function World:make_api()
   api.mouse = w.input.mouse
 
   -- Sound and feel.
+  local function sound_names(kind)
+    local out = {}
+    for k, v in pairs(w.sounds) do if v.kind == kind then out[#out + 1] = k end end
+    if kind == "effect" then for _, k in ipairs(sfx.ORDER) do out[#out + 1] = k end end
+    table.sort(out)
+    return out
+  end
   function api.play(name, volume, pitch)
     if type(name) ~= "string" then fail("play() needs a sound name in quotes, like play(\"coin\")") end
-    if not sfx.PRESETS[name] then
-      local s = errors.suggest(name, sfx.ORDER)
+    local own = w.sounds[name]
+    if not (own and own.kind == "effect") and not sfx.PRESETS[name] then
+      if own and own.kind == "song" then fail("\"" .. name .. "\" is a song. Play it with music(\"" .. name .. "\")") end
+      local s = errors.suggest(name, sound_names("effect"))
       fail("there's no sound called \"" .. name .. "\"" .. (s and (". Did you mean \"" .. s .. "\"?") or
-        (". Try one of: " .. table.concat(sfx.ORDER, ", "))))
+        (". Try one of: " .. table.concat(sfx.ORDER, ", ") .. ", or make one on the Sound page")))
     end
     if w.muted then return end
-    sfx.play(name, volume, pitch)
+    if own then sfx.play_params(own.params, volume, pitch) else sfx.play(name, volume, pitch) end
+  end
+  -- Music: a song from the Sound page, over and over.
+  function api.music(name, volume)
+    if type(name) ~= "string" then fail("music() needs a song name in quotes, like music(\"Theme\")") end
+    local own = w.sounds[name]
+    if not (own and own.kind == "song") then
+      local s = errors.suggest(name, sound_names("song"))
+      fail("there's no song called \"" .. name .. "\"" .. (s and (". Did you mean \"" .. s .. "\"?") or
+        ". Make one on the Sound page"))
+    end
+    w.music_name = name
+    if not w.muted then sfx.music(own.song, volume) end
+  end
+  function api.stop_music()
+    w.music_name = nil
+    sfx.stop_music()
   end
   function api.shake(power, seconds)
     local c = w.camera

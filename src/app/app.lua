@@ -29,10 +29,7 @@ local pages = {
   code = require("app.pages.code"),
   art = require("app.pages.art"),
   map = require("app.pages.map"),
-  sound = coming({ id = "sound", title = "Sound", icon = "sound",
-    blurb = "Sound effects and music.",
-    points = { "One-click effects: jump, coin, explosion…", "Patterns and a piano roll for music",
-      "Hear it in the game as you change it" } }),
+  sound = require("app.pages.sound"),
   share = coming({ id = "share", title = "Share", icon = "share",
     blurb = "Get your game in front of people.",
     points = { "Windows, Mac, Linux and web in one click", "Save a GIF of the last few seconds",
@@ -63,6 +60,7 @@ local function settle(after)
     pages.code.save_all(app)
     pages.art.save_all(app)
     pages.map.save_all(app)
+    pages.sound.save_all(app)
   end
   if app.project and app.project:is_dirty() then
     app.pending = { after = after }
@@ -107,6 +105,7 @@ function app.save()
   pages.code.save_all(app)
   pages.art.save_all(app)
   pages.map.save_all(app)
+  pages.sound.save_all(app)
   local ok, err = p:save()
   if ok then app.toast("Saved", "success")
   else app.toast("Couldn't save: " .. tostring(err), "danger") end
@@ -292,6 +291,18 @@ local function register_commands()
   add({ id = "map.zoomin", group = "Map", label = "Zoom in", keys = "=", enabled = on_map, run = function() pages.map.zoom_by(1) end })
   add({ id = "map.zoomout", group = "Map", label = "Zoom out", keys = "-", enabled = on_map, run = function() pages.map.zoom_by(-1) end })
 
+  local function on_sound() return app.project ~= nil and app.page == "sound" end
+  add({ id = "sound.effect", group = "Sound", label = "New sound effect…", enabled = has_project, run = function()
+    app.go("sound")
+    pages.sound.new_sound("effect")
+  end })
+  add({ id = "sound.song", group = "Sound", label = "New song…", enabled = has_project, run = function()
+    app.go("sound")
+    pages.sound.new_sound("song")
+  end })
+  add({ id = "sound.play", group = "Sound", label = "Play the sound or song", keys = "space", enabled = on_sound,
+    run = function() pages.sound.play(app) end })
+
   add({ id = "game.restart", group = "Game", label = "Restart the game", keys = "f5", enabled = has_project,
     run = function()
       if app.page ~= "play" then app.go("play") else pages.play.restart(app) end
@@ -339,6 +350,7 @@ local function menus()
     { "Map", { item("map.new"), { separator = true }, item("map.tool.paint"), item("map.tool.fill"), item("map.tool.box"),
       item("map.tool.place"), item("map.tool.select"), { separator = true }, item("map.behind"), item("map.ground"),
       { separator = true }, item("map.grid"), item("map.screen") } },
+    { "Sound", { item("sound.effect"), item("sound.song"), { separator = true }, item("sound.play") } },
     { "Game", { item("game.restart"), item("game.pause"), item("game.step"), { separator = true }, item("game.mute") } },
     { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
   }
@@ -592,6 +604,7 @@ function app.update(dt)
   pages.code.update(dt, app)
   pages.art.update(dt, app)
   pages.map.update(dt, app)
+  pages.sound.update(dt, app)
   pages.play.update(dt, app)
   settings_timer = settings_timer + dt
   if settings_timer > 2 then
@@ -677,6 +690,7 @@ function app.quit()
     pages.code.save_all(app)
     pages.art.save_all(app)
     pages.map.save_all(app)
+    pages.sound.save_all(app)
   end
   window.remember()
   settings.save()

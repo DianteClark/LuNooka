@@ -8,7 +8,7 @@ LuNooka is a cozy, code-first 2D game maker built on LÖVE 11.5 (LuaJIT). The ap
 - `src/ui/` is LuNooka's own immediate-mode UI toolkit (`require("ui")`); `src/ui/theme.lua` holds colours, fonts and sizes.
 - `src/app/` is the editor: `app.lua` (shell), `commands.lua` (every action, shared by menus, shortcuts and the command palette), `pages/` (one file per page), `code/` (the code editor widget and `assist.lua`, which works out suggestions, hints and hover help without drawing anything).
 - `src/core/` holds things that aren't UI: projects, undo history, the starter game and object templates, `textbuffer.lua` (text with many cursors and undo), `lualex.lua` (Lua tokens, line by line) `sprite.lua` (pixels, frames, animations and undo for the Art page) and `tilemap.lua` (tile layers and placed objects for the Map page).
-- `src/engine/` runs games: `world.lua` (things, events, physics, the game API), `abilities.lua` (`use(...)`), `sandbox.lua` (safe, guarded game code), `errors.lua` (plain-words errors), `docs.lua` (what every name means, for the Code page). It never touches editor UI.
+- `src/engine/` runs games: `world.lua` (things, events, physics, the game API), `abilities.lua` (`use(...)`), `sandbox.lua` (safe, guarded game code), `errors.lua` (plain-words errors), `docs.lua` (what every name means, for the Code page), `synth.lua` (sounds and songs as plain numbers) and `sfx.lua` (playing them). It never touches editor UI.
 - `src/util/` holds small helpers (serialising, settings, files).
 - `src/tests/` holds the tests. `tools/build.sh` makes the builds; CI runs both.
 

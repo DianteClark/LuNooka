@@ -55,6 +55,11 @@ local function refresh_objects(app)
   S.ctx.objects = S.objects
   S.ctx.sprites = app.project:sprite_names()
   S.ctx.maps = app.project:map_names()
+  S.ctx.effects, S.ctx.songs = {}, {}
+  for _, n in ipairs(app.project:sound_names()) do
+    local snd = app.project:read_sound(n)
+    if snd then table.insert(snd.kind == "song" and S.ctx.songs or S.ctx.effects, n) end
+  end
   local anims, seen = {}, {}
   for _, meta in pairs(app.project:sprite_metas()) do
     for _, a in ipairs(meta.animations or {}) do

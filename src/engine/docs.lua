@@ -78,8 +78,11 @@ add("value", "mouse", nil, "The mouse: mouse.x, mouse.y, and mouse.down, mouse.p
   "if mouse.pressed then\n  spawn(\"Star\", mouse.x, mouse.y)\nend", "Buttons")
 
 -- Sound and feel.
-add("function", "play", { "sound", "volume", "pitch" }, "Plays a sound. Ready-made: " .. table.concat(sfx.ORDER, ", ") .. ".",
+add("function", "play", { "sound", "volume", "pitch" }, "Plays a sound: your own from the Sound page, or a ready-made one: " .. table.concat(sfx.ORDER, ", ") .. ".",
   "play(\"coin\")", "Sound and feel")
+add("function", "music", { "song", "volume" }, "Plays a song from the Sound page, over and over. Playing the same song again carries on.",
+  "function create()\n  music(\"Theme\")\nend", "Sound and feel")
+add("function", "stop_music", {}, "Stops the music.", "stop_music()", "Sound and feel")
 add("function", "shake", { "power", "seconds" }, "Shakes the screen. Great for hits and explosions.", "shake(4, 0.3)", "Sound and feel")
 
 -- Drawing.
@@ -171,6 +174,7 @@ docs.STRING_ARGS = {
   touching = { "object" },
   play = { "sound" },
   go_to = { "map" },
+  music = { "song" },
   down = { "button" }, pressed = { "button" }, released = { "button" },
   text = { nil, nil, nil, "color", "align" }, rect = { nil, nil, nil, nil, "color" },
   circle = { nil, nil, nil, "color" }, line = { nil, nil, nil, nil, "color" },

@@ -5,6 +5,7 @@
 --   projects/<slug>/art/<Name>.png  a sprite's frames, side by side
 --   projects/<slug>/art/<Name>.lua  its hitbox, animations and tile kinds
 --   projects/<slug>/maps/<Name>.lua tiles and placed objects
+--   projects/<slug>/sounds/<Name>.lua a sound effect or a song
 --
 -- The slug (folder name) never changes after creation, so renaming a
 -- project is just changing its name.
@@ -14,6 +15,7 @@ local History = require("core.history")
 local starter = require("core.starter")
 local Sprite = require("core.sprite")
 local Map = require("core.tilemap")
+local synth = require("engine.synth")
 local info = require("version")
 
 local fs = love.filesystem
@@ -24,6 +26,7 @@ local project = {
   CODE = "code",
   ART = "art",
   MAPS = "maps",
+  SOUNDS = "sounds",
 }
 
 local Project = {}
@@ -429,6 +432,73 @@ function Project:maps()
   for _, name in ipairs(self:map_names()) do
     local d = serialize.decode(files.read(self:map_path(name)) or "")
     if d then out[name] = d end
+  end
+  return out
+end
+
+-- ---------------------------------------------------------------- sounds ---
+
+function Project:sound_path(name)
+  return project.path(self.slug, project.SOUNDS .. "/" .. name .. ".lua")
+end
+
+function Project:sound_names()
+  local out = {}
+  for _, f in ipairs(fs.getDirectoryItems(project.path(self.slug, project.SOUNDS))) do
+    local name = f:match("^(.+)%.lua$")
+    if name and project.valid_name(name) then out[#out + 1] = name end
+  end
+  table.sort(out, function(a, b) return a:lower() < b:lower() end)
+  return out
+end
+
+function Project:has_sound(name) return fs.getInfo(self:sound_path(name), "file") ~= nil end
+
+-- { kind = "effect", params = {...} } or { kind = "song", song = {...} }
+function Project:read_sound(name)
+  local d = serialize.decode(files.read(self:sound_path(name)) or "")
+  if type(d) ~= "table" then return nil, "couldn't read " .. name end
+  if d.kind == "song" then return { kind = "song", song = synth.song(d.song) } end
+  return { kind = "effect", params = synth.effect(d.params) }
+end
+
+function Project:write_sound(name, snd)
+  if not project.valid_name(name) then return nil, "names can only have letters, numbers and _" end
+  return files.write(self:sound_path(name), serialize.encode(snd))
+end
+
+function Project:add_sound(name, kind, params)
+  if not project.valid_name(name) then return nil, "a name needs letters (and maybe numbers or _), with no spaces" end
+  if self:has_sound(name) then return nil, "there's already a sound called " .. name end
+  local snd = kind == "song" and { kind = "song", song = synth.new_song() } or { kind = "effect", params = synth.effect(params) }
+  local ok, err = self:write_sound(name, snd)
+  if not ok then return nil, err end
+  return snd
+end
+
+function Project:rename_sound(old, new)
+  if not project.valid_name(new) then return nil, "a name needs letters (and maybe numbers or _), with no spaces" end
+  if self:has_sound(new) and old:lower() ~= new:lower() then return nil, "there's already a sound called " .. new end
+  local snd, err = self:read_sound(old)
+  if not snd then return nil, err end
+  local ok, werr = self:write_sound(new, snd)
+  if not ok then return nil, werr end
+  if old ~= new then fs.remove(self:sound_path(old)) fs.remove(self:sound_path(old) .. ".bak") end
+  return true
+end
+
+function Project:delete_sound(name)
+  fs.remove(self:sound_path(name))
+  fs.remove(self:sound_path(name) .. ".bak")
+  return true
+end
+
+-- Every sound, for the engine: { Name = { kind, params or song } }
+function Project:sounds()
+  local out = {}
+  for _, name in ipairs(self:sound_names()) do
+    local snd = self:read_sound(name)
+    if snd then out[name] = snd end
   end
   return out
 end
