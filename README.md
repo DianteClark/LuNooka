@@ -52,5 +52,5 @@ Every push to `main` refreshes the **Latest** release. A `v*` tag makes a number
 
 ## Licence
 
-MIT. Fonts: Inter and JetBrains Mono, both under the SIL Open Font Licence
+MIT. Fonts: Inter, JetBrains Mono and Silkscreen, all under the SIL Open Font Licence
 (see `src/assets/fonts`).

@@ -454,7 +454,7 @@ local function draw_about()
     ui.label(info.name, { font = theme.fonts.title, align = "center" })
     ui.label("Version " .. info.version, { font = theme.fonts.body, color = c.text_muted, align = "center" })
     ui.space(6)
-    ui.paragraph("A cozy, code-first game maker. Made with LÖVE. Fonts: Inter and JetBrains Mono.",
+    ui.paragraph("A cozy, code-first game maker. Made with LÖVE. Fonts: Inter, JetBrains Mono and Silkscreen.",
       { align = "center", font = theme.fonts.small })
     ui.end_layout()
   end)
