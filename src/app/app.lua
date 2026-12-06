@@ -25,10 +25,7 @@ local app = {
 local coming = require("app.pages.coming")
 local pages = {
   home = require("app.pages.home"),
-  play = coming({ id = "play", title = "Play", icon = "play",
-    blurb = "Your game, running live while you build it.",
-    points = { "Change things and see them happen straight away", "Pause, look inside, and rewind",
-      "Click anything to see its code and settings" } }),
+  play = require("app.pages.play"),
   code = coming({ id = "code", title = "Code", icon = "code",
     blurb = "Where your objects come to life.",
     points = { "Colourful, friendly code with suggestions as you type", "Mistakes explained in plain words",
@@ -222,6 +219,19 @@ local function register_commands()
       end })
   end
 
+  add({ id = "game.restart", group = "Game", label = "Restart the game", keys = "f5", enabled = has_project,
+    run = function()
+      if app.page ~= "play" then app.go("play") else pages.play.restart(app) end
+    end })
+  add({ id = "game.pause", group = "Game", label = "Pause or resume", keys = "f6", enabled = has_project,
+    checked = function() return app.project ~= nil and not pages.play.is_running() end,
+    run = function() app.go("play") pages.play.toggle_pause() end })
+  add({ id = "game.step", group = "Game", label = "Go forward one frame", keys = "f7", enabled = has_project,
+    run = function() app.go("play") pages.play.step_once() end })
+  add({ id = "game.mute", group = "Game", label = "Game sound", enabled = has_project,
+    checked = function() return not pages.play.is_muted() end,
+    run = function() pages.play.toggle_mute() end })
+
   add({ id = "help.about", group = "Help", label = "About LuNooka", run = function() app.about_open = true end })
   add({ id = "help.website", group = "Help", label = "LuNooka on GitHub", run = function()
     love.system.openURL("https://github.com/" .. info.repo)
@@ -248,6 +258,7 @@ local function menus()
       item("file.close"), { separator = true }, item("file.quit") } },
     { "Edit", { item("edit.undo"), item("edit.redo"), { separator = true }, item("edit.palette"), item("edit.settings") } },
     { "View", view },
+    { "Game", { item("game.restart"), item("game.pause"), item("game.step"), { separator = true }, item("game.mute") } },
     { "Help", { item("help.about"), item("help.website"), item("help.bug") } },
   }
 end
@@ -296,8 +307,8 @@ local function top_bar(r)
     local play = rect.cut_right(inner, 116 * theme.zoom)
     local pr = rect.new(play.x, play.y + (play.h - m.row - 4) / 2, play.w, m.row + 4)
     if ui.button("Play", { rect = pr, variant = "primary", icon = "play", id = "top:play",
-      tooltip = "Play your game (F5). It's on its way!" }) then
-      app.go("play")
+      tooltip = "Play your game (F5)" }) then
+      if app.page == "play" then pages.play.restart(app) else app.go("play") end
     end
     rect.cut_right(inner, m.pad)
     local dirty = app.project:is_dirty()
@@ -497,6 +508,7 @@ end
 local settings_timer = 0
 function app.update(dt)
   toast.update(dt)
+  pages.play.update(dt, app)
   settings_timer = settings_timer + dt
   if settings_timer > 2 then
     settings_timer = 0
@@ -547,6 +559,18 @@ function app.keypressed(key)
     shift = love.keyboard.isDown("lshift", "rshift"),
     alt = love.keyboard.isDown("lalt", "ralt"),
   }
+  -- While the game has the keyboard, keys are for the game (except
+  -- shortcuts with Ctrl, the F keys, and Esc, which lets go).
+  if app.page == "play" and pages.play.focused and not ui.modal_open and not ui.menu_open() then
+    if key == "escape" then
+      ui.focus = nil
+      return
+    end
+    if not ev.ctrl and not key:match("^f%d+$") then
+      pages.play.keypressed(key)
+      return
+    end
+  end
   -- Text boxes, menus and dialogs see every key first.
   ui.key(ev)
   if ui.focus and not global_while_typing(ev) then return end
@@ -554,7 +578,7 @@ function app.keypressed(key)
   commands.handle_key(ev)
 end
 
-function app.keyreleased() end
+function app.keyreleased(key) pages.play.keyreleased(key) end
 function app.textinput(text) ui.textinput(text) end
 function app.mousepressed(x, y, button, presses) ui.mousepressed(x, y, button, presses) end
 function app.mousereleased(x, y, button) ui.mousereleased(x, y, button) end

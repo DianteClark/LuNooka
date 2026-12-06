@@ -1,0 +1,808 @@
+-- A running game.
+--
+-- A game is a set of objects, each written as its own code file. Inside an
+-- object's file, its own values are plain names: `x`, `vx`, `color`. The
+-- file runs once for each copy ("thing") of the object, then these events
+-- are called when they happen:
+--
+--   create()      once, just after it appears
+--   update(dt)    every frame (dt is the time since the last one)
+--   draw()        to draw it yourself (draw_self() draws the usual shape)
+--   hit(other)    when it starts touching another thing
+--   click()       when it's clicked
+--
+-- The "Game" object is special: there's always exactly one, it starts
+-- first, and its draw() is for the score and other things that stay put on
+-- the screen. Other objects reach its values through `game`.
+local sandbox = require("engine.sandbox")
+local errors = require("engine.errors")
+local abilities = require("engine.abilities")
+local palette = require("engine.palette")
+local Input = require("engine.input")
+local sfx = require("engine.sfx")
+
+local world = {}
+local World = {}
+World.__index = World
+
+world.STEP = 1 / 60
+world.GAME = "Game"
+
+-- The values every thing starts with, in the order the inspector shows them.
+world.FIELDS = { "x", "y", "w", "h", "vx", "vy", "color", "shape", "solid", "ghost", "visible",
+  "layer", "angle", "scale", "alpha", "flip", "on_floor", "on_wall", "on_ceiling" }
+
+local DEFAULT_COLORS = { "coral", "sky", "yellow", "mint", "lavender", "orange", "pink", "teal" }
+
+-- ---------------------------------------------------------------- things ---
+
+local methods = {}
+local Thing = {}
+
+Thing.__index = function(t, k)
+  local m = methods[k]
+  if not m then return nil end
+  local bound = rawget(t, "_bound")
+  local f = bound[k]
+  if not f then
+    f = function(...) return m(t, ...) end
+    bound[k] = f
+  end
+  return f
+end
+Thing.__tostring = function(t) return t.name .. " #" .. t.id end
+
+local function is_thing(v) return getmetatable(v) == Thing end
+world.is_thing = is_thing
+
+local function fail(msg) error(msg, 3) end
+
+-- Each thing's code sees its own values first, then everything shared.
+local function make_env(o, api)
+  return setmetatable({}, {
+    __index = function(_, k)
+      local v = o[k]
+      if v ~= nil then return v end
+      return api[k]
+    end,
+    __newindex = function(_, k, v)
+      local initial = rawget(o, "_initial")
+      if type(v) ~= "function" and initial then
+        if rawget(o, "_reloading") then
+          -- New code is being swapped in. A value the code sets (like
+          -- color = "mint") changes, unless the game has changed it since.
+          local was = initial[k]
+          initial[k] = v
+          if rawget(o, k) ~= nil and not rawequal(o[k], was) then return end
+        elseif rawget(o, "_starting") then
+          initial[k] = v
+        end
+      end
+      o[k] = v
+    end,
+  })
+end
+
+-- ----------------------------------------------------------------- world ---
+
+-- opts: sources = { { name = "Game", text = "..." }, ... }, width, height,
+--       on_print(text, object)
+function world.new(opts)
+  local w = setmetatable({
+    width = opts.width or 320,
+    height = opts.height or 180,
+    on_print = opts.on_print,
+    defs = {},
+    order = {},
+    names = {},
+    input = Input.new(),
+    time_limit = opts.time_limit or 1,
+    draw_alpha = 1,
+    env_owner = setmetatable({}, { __mode = "k" }),
+  }, World)
+  w.api = w:make_api()
+  w:load(opts.sources or {})
+  return w
+end
+
+-- Compiles every object's code. Returns true, or false (and sets w.error).
+function World:compile(sources)
+  local defs, order, names = {}, {}, { [world.GAME] = true }
+  for _, s in ipairs(sources) do names[s.name] = true end
+  for i, s in ipairs(sources) do
+    local fn, err = sandbox.compile(s.text, s.name)
+    if not fn then
+      local obj, line, rest = tostring(err):match("^([%w_]+):(%d+): (.*)$")
+      return nil, { message = rest or err, object = obj or s.name, line = tonumber(line) }
+    end
+    defs[s.name] = { name = s.name, fn = fn, text = s.text,
+      color = DEFAULT_COLORS[(i - 1) % #DEFAULT_COLORS + 1] }
+    order[#order + 1] = s.name
+  end
+  if not defs[world.GAME] then
+    defs[world.GAME] = { name = world.GAME, fn = function() end, text = "", color = "white" }
+  end
+  return { defs = defs, order = order, names = names }
+end
+
+function World:load(sources)
+  self.error = nil
+  local compiled, err = self:compile(sources)
+  if not compiled then
+    self.defs, self.order, self.names = {}, {}, { [world.GAME] = true }
+    self.broken = true
+    self:fail(err)
+    return false
+  end
+  self.broken = false
+  self.defs, self.order, self.names = compiled.defs, compiled.order, compiled.names
+  self:start()
+  return true
+end
+
+-- Starts (or restarts) the game from the beginning.
+function World:start()
+  self.things, self.by_id, self.spawned = {}, {}, {}
+  self.timers = {}
+  self.next_id = 1
+  self.time, self.frame = 0, 0
+  self.camera = { x = 0, y = 0, shake = 0, shake_time = 0, ox = 0, oy = 0 }
+  self.contacts = {}
+  self.want_restart = false
+  self.game = nil
+  if self.broken then return end -- the code has a typing mistake: nothing can run
+  self.error = nil
+  self.input:release_all()
+  self:guarded(function()
+    self.game = self:spawn_thing(world.GAME, 0, 0)
+  end)
+  self:flush()
+end
+
+-- Every call into game code goes through here.
+function World:guarded(fn, ...)
+  if self.error then return false end
+  sandbox.begin(self.time_limit)
+  local ok, err = sandbox.call(self.names, fn, ...)
+  sandbox.finish()
+  if not ok then self:fail(err) end
+  return ok
+end
+
+-- Stops the game with an explained error.
+function World:fail(err)
+  local known = self:known_names()
+  self.error = errors.explain(err, known)
+  if self.error.object and self.defs[self.error.object] then
+    local text = self.defs[self.error.object].text or ""
+    local n = 0
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+      n = n + 1
+      if n == self.error.line then self.error.code = line break end
+    end
+  end
+end
+
+-- Every name game code could mean, for "did you mean".
+function World:known_names()
+  local seen, list = {}, {}
+  local function add(k) if type(k) == "string" and not seen[k] and k:sub(1, 1) ~= "_" then seen[k] = true list[#list + 1] = k end end
+  for k in pairs(self.api) do add(k) end
+  for k in pairs(methods) do add(k) end
+  for _, f in ipairs(world.FIELDS) do add(f) end
+  for k in pairs(self.defs or {}) do add(k) end
+  for _, t in ipairs(self.things or {}) do for k in pairs(t) do add(k) end end
+  if self.game then for k in pairs(self.game) do add(k) end end
+  for _, ev in ipairs({ "create", "update", "draw", "hit", "click" }) do add(ev) end
+  return list
+end
+
+-- Makes a new thing and runs its code. Errors go to the caller.
+function World:spawn_thing(name, x, y, fields)
+  local def = self.defs[name]
+  if not def then
+    local s = errors.suggest(tostring(name), self.order)
+    fail("there's no object called \"" .. tostring(name) .. "\"" .. (s and (". Did you mean \"" .. s .. "\"?") or ""))
+  end
+  local id = self.next_id
+  self.next_id = id + 1
+  local o = setmetatable({
+    name = name, id = id,
+    x = tonumber(x) or 0, y = tonumber(y) or 0, w = 16, h = 16, vx = 0, vy = 0,
+    color = def.color, shape = "box", solid = false, ghost = false, visible = true,
+    layer = 0, angle = 0, scale = 1, alpha = 1, flip = false,
+    on_floor = false, on_wall = false, on_ceiling = false,
+    _bound = {}, _abilities = {}, _initial = {},
+  }, Thing)
+  rawset(o, "_world", self)
+  if name == world.GAME then
+    o.width, o.height = self.width, self.height
+    o.background = "night"
+    o.w, o.h, o.solid, o.ghost, o.visible = 0, 0, false, true, false
+    self.game = o -- so `game.width` works inside the Game's own code
+  end
+  o._env = make_env(o, self.api)
+  self.env_owner[o._env] = o
+  self.by_id[id] = o
+  if name ~= world.GAME then self.spawned[#self.spawned + 1] = o end
+  setfenv(def.fn, o._env)
+  rawset(o, "_starting", true)
+  def.fn()
+  rawset(o, "_starting", nil)
+  if type(fields) == "table" then
+    for k, v in pairs(fields) do o[k] = v end
+  end
+  if type(rawget(o, "create")) == "function" then o.create() end
+  return o
+end
+
+-- Adds new things to the world and takes away removed ones.
+function World:flush()
+  if #self.spawned > 0 then
+    for _, o in ipairs(self.spawned) do
+      if not o._dead then self.things[#self.things + 1] = o end
+    end
+    self.spawned = {}
+  end
+  local alive, removed = {}, false
+  for _, o in ipairs(self.things) do
+    if o._dead then
+      removed = true
+      self.by_id[o.id] = nil
+    else
+      alive[#alive + 1] = o
+    end
+  end
+  if removed then self.things = alive end
+end
+
+-- ------------------------------------------------------------- stepping ---
+
+local function call_event(o, ev, ...)
+  local f = rawget(o, ev)
+  if type(f) == "function" then f(...) end
+end
+
+local function overlaps(a, b)
+  return math.abs(a.x - b.x) * 2 < a.w + b.w and math.abs(a.y - b.y) * 2 < a.h + b.h
+end
+world.overlaps = overlaps
+
+-- Moves `o` by its speed, stopping at solid things.
+function World:move(o, dt, solids)
+  o.hit_wall, o.hit_floor, o.hit_ceiling = false, false, false
+  o.on_floor, o.on_wall, o.on_ceiling = false, false, false
+  if o.solid or o.ghost or #solids == 0 then
+    o.x, o.y = o.x + o.vx * dt, o.y + o.vy * dt
+    return
+  end
+  local function blockers()
+    local list
+    for _, s in ipairs(solids) do
+      if s ~= o and not s._dead and overlaps(o, s) then
+        list = list or {}
+        list[#list + 1] = s
+      end
+    end
+    return list
+  end
+  o.x = o.x + o.vx * dt
+  local hits = blockers()
+  if hits then
+    for _, s in ipairs(hits) do
+      if o.vx > 0 or (o.vx == 0 and o.x < s.x) then o.x = s.x - (s.w + o.w) / 2
+      else o.x = s.x + (s.w + o.w) / 2 end
+      self:bump(o, s)
+    end
+    o.hit_wall, o.on_wall = true, true
+    o.vx = 0
+  end
+  o.y = o.y + o.vy * dt
+  hits = blockers()
+  if hits then
+    for _, s in ipairs(hits) do
+      if o.vy > 0 or (o.vy == 0 and o.y < s.y) then
+        o.y = s.y - (s.h + o.h) / 2
+        o.hit_floor, o.on_floor = true, true
+      else
+        o.y = s.y + (s.h + o.h) / 2
+        o.hit_ceiling, o.on_ceiling = true, true
+      end
+      self:bump(o, s)
+    end
+    o.vy = 0
+  end
+  -- Standing still on something still counts as standing on it.
+  if not o.on_floor then
+    for _, s in ipairs(solids) do
+      if s ~= o and math.abs(o.x - s.x) * 2 < o.w + s.w and math.abs((o.y + o.h / 2) - (s.y - s.h / 2)) < 0.01 then
+        o.on_floor = true
+        self:bump(o, s)
+        break
+      end
+    end
+  end
+end
+
+local function pair_key(a, b)
+  if a.id < b.id then return a.id .. ":" .. b.id end
+  return b.id .. ":" .. a.id
+end
+
+function World:bump(a, b)
+  self.touching_now[pair_key(a, b)] = { a, b }
+end
+
+-- One frame of the game.
+function World:step(dt)
+  if self.error then return end
+  dt = dt or world.STEP
+  sandbox.begin(self.time_limit)
+  local ok, err = sandbox.call(self.names, self.run_frame, self, dt)
+  sandbox.finish()
+  if not ok then self:fail(err) end
+  self:flush()
+  if self.want_restart and not self.error then self:start() end
+end
+
+function World:run_frame(dt)
+  self.input:update(self.mouse_x, self.mouse_y)
+  self.time = self.time + dt
+  self.frame = self.frame + 1
+  self.touching_now = {}
+
+  -- Timers from after() and every().
+  if #self.timers > 0 then
+    local keep = {}
+    local due = {}
+    for _, t in ipairs(self.timers) do
+      if not (t.owner and t.owner._dead) and not t.cancelled then
+        t.left = t.left - dt
+        if t.left <= 0 then
+          due[#due + 1] = t
+          if t.every then
+            t.left = t.left + t.every
+            keep[#keep + 1] = t
+          end
+        else
+          keep[#keep + 1] = t
+        end
+      end
+    end
+    self.timers = keep
+    for _, t in ipairs(due) do t.fn() end
+  end
+
+  call_event(self.game, "update", dt)
+  for _, o in ipairs(self.things) do
+    if not o._dead then
+      for _, a in ipairs(o._abilities) do
+        if a.def.before then a.def.before(o, a.opts, self, dt) end
+      end
+      if not o._dead then call_event(o, "update", dt) end
+    end
+  end
+
+  local solids = {}
+  for _, o in ipairs(self.things) do
+    if o.solid and not o._dead then solids[#solids + 1] = o end
+  end
+  for _, o in ipairs(self.things) do
+    if not o._dead then self:move(o, dt, solids) end
+  end
+  for _, o in ipairs(self.things) do
+    if not o._dead then
+      for _, a in ipairs(o._abilities) do
+        if a.def.after then a.def.after(o, a.opts, self, dt) end
+      end
+    end
+  end
+
+  self:find_contacts()
+  local before = self.contacts
+  self.contacts = self.touching_now
+  for key, pair in pairs(self.touching_now) do
+    if not before[key] then
+      local a, b = pair[1], pair[2]
+      if not a._dead and not b._dead then call_event(a, "hit", b) end
+      if not a._dead and not b._dead then call_event(b, "hit", a) end
+    end
+  end
+
+  local m = self.input.mouse
+  if m.pressed then
+    local wx, wy = m.x + self.camera.x, m.y + self.camera.y
+    for i = #self.things, 1, -1 do
+      local o = self.things[i]
+      if not o._dead and o.visible and rawget(o, "click")
+        and math.abs(wx - o.x) * 2 <= o.w and math.abs(wy - o.y) * 2 <= o.h then
+        o.click()
+        break
+      end
+    end
+  end
+
+  local c = self.camera
+  if c.shake_time > 0 then
+    c.shake_time = math.max(0, c.shake_time - dt)
+    local p = c.shake * (c.shake_time / math.max(0.001, c.shake_total))
+    c.ox, c.oy = (love.math.random() * 2 - 1) * p, (love.math.random() * 2 - 1) * p
+  else
+    c.ox, c.oy = 0, 0
+  end
+end
+
+-- Finds every pair of things that overlap, using a grid so big games stay fast.
+function World:find_contacts()
+  local CELL = 32
+  local grid = {}
+  local floor = math.floor
+  for _, o in ipairs(self.things) do
+    if not o._dead and o.w > 0 and o.h > 0 then
+      local x0, x1 = floor((o.x - o.w / 2) / CELL), floor((o.x + o.w / 2) / CELL)
+      local y0, y1 = floor((o.y - o.h / 2) / CELL), floor((o.y + o.h / 2) / CELL)
+      for gx = x0, x1 do
+        for gy = y0, y1 do
+          local key = gx * 100003 + gy
+          local cell = grid[key]
+          if not cell then cell = {} grid[key] = cell end
+          cell[#cell + 1] = o
+        end
+      end
+    end
+  end
+  local now = self.touching_now
+  for _, cell in pairs(grid) do
+    for i = 1, #cell - 1 do
+      local a = cell[i]
+      for j = i + 1, #cell do
+        local b = cell[j]
+        if overlaps(a, b) then now[pair_key(a, b)] = a.id < b.id and { a, b } or { b, a } end
+      end
+    end
+  end
+end
+
+-- ---------------------------------------------------------- live changes ---
+
+-- Swaps in new code while the game keeps running: things keep their
+-- values, and get the new functions and abilities. Returns true, or false
+-- and an explained error (the game keeps the code that worked).
+function World:reload(sources)
+  local compiled, err = self:compile(sources)
+  if not compiled then
+    return false, errors.explain(err, self:known_names())
+  end
+  local was_error = self.error
+  self.defs, self.order, self.names = compiled.defs, compiled.order, compiled.names
+  if was_error or self.broken then
+    self.broken = false
+    -- It was stopped by a mistake: start again with the fixed code.
+    self.error = nil
+    self:start()
+    return true
+  end
+  local all = { self.game }
+  for _, o in ipairs(self.things) do all[#all + 1] = o end
+  for _, o in ipairs(self.spawned) do all[#all + 1] = o end
+  local ok = self:guarded(function()
+    for _, o in ipairs(all) do
+      local def = self.defs[o.name]
+      if def then
+        rawset(o, "_reloading", true)
+        rawset(o, "_reused", {})
+        setfenv(def.fn, o._env)
+        local okc, e = pcall(def.fn)
+        rawset(o, "_reloading", nil)
+        if not okc then error(e, 0) end
+        -- Abilities the code doesn't use any more go away.
+        local keep = {}
+        for _, a in ipairs(o._abilities) do
+          if o._reused[a.name] then keep[#keep + 1] = a end
+        end
+        o._abilities = keep
+        rawset(o, "_reused", nil)
+      end
+    end
+  end)
+  return ok, self.error
+end
+
+-- ---------------------------------------------------------------- methods ---
+-- Called as plain names inside an object's code, or with a dot on another
+-- thing: destroy(), other.destroy().
+
+function methods.use(o, name, opts)
+  if type(name) ~= "string" then fail("use() needs the name of an ability in quotes, like use(\"platformer\")") end
+  local prepared, err = abilities.prepare(name, opts)
+  if not prepared then fail(err) end
+  local reused = rawget(o, "_reused")
+  if reused then reused[name] = true end
+  for _, a in ipairs(o._abilities) do
+    if a.name == name then
+      a.opts = prepared
+      return
+    end
+  end
+  local def = abilities[name]
+  local entry = { name = name, def = def, opts = prepared }
+  o._abilities[#o._abilities + 1] = entry
+  if def.start then def.start(o, prepared, o._world) end
+end
+
+function methods.destroy(o)
+  o._world.api.destroy_thing(o)
+end
+
+function methods.is(o, name) return o.name == name end
+
+function methods.touching(o, name)
+  for _, t in ipairs(o._world.things) do
+    if t ~= o and not t._dead and (name == nil or t.name == name) and overlaps(o, t) then return t end
+  end
+  return nil
+end
+
+function methods.distance_to(o, other)
+  if not is_thing(other) then fail("distance_to() needs another thing, like distance_to(find(\"Player\"))") end
+  local dx, dy = other.x - o.x, other.y - o.y
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+-- In degrees: 0 is right, 90 is down.
+function methods.angle_to(o, other)
+  if not is_thing(other) then fail("angle_to() needs another thing") end
+  return math.deg(math.atan2(other.y - o.y, other.x - o.x))
+end
+
+-- Sets its speed to head for (x, y).
+function methods.move_toward(o, x, y, speed)
+  local dx, dy = (tonumber(x) or o.x) - o.x, (tonumber(y) or o.y) - o.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d < 0.5 then o.vx, o.vy = 0, 0 return end
+  speed = tonumber(speed) or 60
+  o.vx, o.vy = dx / d * speed, dy / d * speed
+end
+
+function methods.draw_self(o)
+  o._world:draw_thing(o)
+end
+
+function methods.has(o, ability)
+  for _, a in ipairs(o._abilities) do if a.name == ability then return true end end
+  return false
+end
+
+world.methods = methods
+
+-- -------------------------------------------------------------------- api ---
+
+function World:make_api()
+  local w = self
+  local api = sandbox.builtins()
+  local m = math
+
+  -- Maths that games use all the time, without "math." in front.
+  for _, k in ipairs({ "abs", "floor", "ceil", "min", "max", "sqrt", "sin", "cos", "atan2" }) do api[k] = m[k] end
+  api.pi = m.pi
+  function api.clamp(v, lo, hi) return m.max(lo, m.min(hi, v)) end
+  function api.lerp(a, b, t) return a + (b - a) * t end
+  function api.sign(v) return v > 0 and 1 or (v < 0 and -1 or 0) end
+  function api.round(v) return m.floor(v + 0.5) end
+  -- random() is 0 to 1; random(6) is 1 to 6; random(5, 10) is 5 to 10.
+  function api.random(a, b)
+    local r = love.math.random
+    if a == nil then return r() end
+    if b == nil then
+      if a >= 1 and a == m.floor(a) then return r(1, a) end
+      return r() * a
+    end
+    if a == m.floor(a) and b == m.floor(b) then return r(m.min(a, b), m.max(a, b)) end
+    return a + r() * (b - a)
+  end
+  function api.pick(list)
+    if type(list) ~= "table" or #list == 0 then fail("pick() needs a list, like pick({ \"red\", \"blue\" })") end
+    return list[love.math.random(1, #list)]
+  end
+
+  function api.print(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+    local info = debug.getinfo(2, "S")
+    local from = info and info.source and info.source:sub(2)
+    if w.on_print then w.on_print(table.concat(parts, "  "), from) end
+  end
+
+  -- Things.
+  function api.spawn(name, x, y, fields)
+    if type(name) ~= "string" then fail("spawn() needs an object name in quotes, like spawn(\"Coin\", 40, 20)") end
+    if name == world.GAME then fail("there's only ever one Game, so it can't be spawned") end
+    return w:spawn_thing(name, x, y, fields)
+  end
+  function api.find(name)
+    for _, o in ipairs(w.things) do if not o._dead and o.name == name then return o end end
+    for _, o in ipairs(w.spawned) do if not o._dead and o.name == name then return o end end
+    return nil
+  end
+  function api.all(name)
+    local out = {}
+    for _, o in ipairs(w.things) do if not o._dead and (name == nil or o.name == name) then out[#out + 1] = o end end
+    for _, o in ipairs(w.spawned) do if not o._dead and (name == nil or o.name == name) then out[#out + 1] = o end end
+    return out
+  end
+  function api.count(name) return #api.all(name) end
+  function api.destroy_thing(o)
+    if not is_thing(o) then fail("that isn't a thing that can be destroyed") end
+    if o.name == world.GAME then fail("the Game can't be destroyed. Try restart()") end
+    o._dead = true
+  end
+  function api.restart() w.want_restart = true end
+
+  -- Time.
+  local function add_timer(seconds, fn, every)
+    seconds = tonumber(seconds)
+    if not seconds then fail("this needs a number of seconds first, like after(2, function() ... end)") end
+    if type(fn) ~= "function" then fail("this needs a function to run, like after(2, function() ... end)") end
+    -- The timer belongs to whichever thing's code made it, and stops with it.
+    local t = { left = seconds, fn = fn, every = every and m.max(seconds, 1 / 60) or nil,
+      owner = w.env_owner[getfenv(fn)] }
+    w.timers[#w.timers + 1] = t
+    return t
+  end
+  function api.after(seconds, fn) return add_timer(seconds, fn, false) end
+  function api.every(seconds, fn) return add_timer(seconds, fn, true) end
+  function api.cancel(timer) if type(timer) == "table" then timer.cancelled = true end end
+
+  -- Buttons and the mouse.
+  function api.down(b) return w.input:down(b) end
+  function api.pressed(b) return w.input:pressed(b) end
+  function api.released(b) return w.input:released(b) end
+  api.mouse = w.input.mouse
+
+  -- Sound and feel.
+  function api.play(name, volume, pitch)
+    if type(name) ~= "string" then fail("play() needs a sound name in quotes, like play(\"coin\")") end
+    if not sfx.PRESETS[name] then
+      local s = errors.suggest(name, sfx.ORDER)
+      fail("there's no sound called \"" .. name .. "\"" .. (s and (". Did you mean \"" .. s .. "\"?") or
+        (". Try one of: " .. table.concat(sfx.ORDER, ", "))))
+    end
+    if w.muted then return end
+    sfx.play(name, volume, pitch)
+  end
+  function api.shake(power, seconds)
+    local c = w.camera
+    c.shake = tonumber(power) or 4
+    c.shake_total = tonumber(seconds) or 0.3
+    c.shake_time = c.shake_total
+  end
+
+  -- Drawing (inside draw() only).
+  local lg = love.graphics
+  local function drawing(what)
+    if not w.drawing then fail(what .. "() only works inside draw()") end
+  end
+  local function color(c, fallback)
+    local col = palette.resolve(c == nil and fallback or c)
+    if not col then fail("\"" .. tostring(c) .. "\" isn't a colour LuNooka knows. Try \"coral\", \"sky\" or \"#ff8800\"") end
+    lg.setColor(col[1], col[2], col[3], (col[4] or 1) * w.draw_alpha)
+  end
+  function api.rect(x, y, rw, rh, c, outline)
+    drawing("rect")
+    color(c, "white")
+    if outline then lg.rectangle("line", x + 0.5, y + 0.5, rw - 1, rh - 1)
+    else lg.rectangle("fill", x, y, rw, rh) end
+  end
+  function api.circle(x, y, r, c, outline)
+    drawing("circle")
+    color(c, "white")
+    lg.circle(outline and "line" or "fill", x, y, r, m.max(12, m.floor(r * 3)))
+  end
+  function api.line(x1, y1, x2, y2, c)
+    drawing("line")
+    color(c, "white")
+    lg.line(x1 + 0.5, y1 + 0.5, x2 + 0.5, y2 + 0.5)
+  end
+  -- text("Hi", 4, 4), text("Hi", 160, 90, "white", "center"), text("Big", 4, 4, "yellow", 2)
+  function api.text(s, x, y, c, align, size)
+    drawing("text")
+    if type(align) == "number" then align, size = size, align end
+    size = m.max(1, m.floor(tonumber(size) or 1))
+    s = tostring(s)
+    local font = w:font()
+    lg.setFont(font)
+    color(c, "white")
+    local tw = font:getWidth(s) * size
+    local ox = (align == "center" and tw / 2) or (align == "right" and tw) or 0
+    lg.print(s, m.floor(x - ox), m.floor(y), 0, size, size)
+  end
+
+  api.game = setmetatable({}, {
+    __index = function(_, k) return w.game and w.game[k] end,
+    __newindex = function(_, k, v) if w.game then w.game[k] = v end end,
+  })
+  api.camera = setmetatable({}, {
+    __index = function(_, k) return w.camera[k] end,
+    __newindex = function(_, k, v) w.camera[k] = v end,
+  })
+  setmetatable(api, { __index = function(_, k)
+    if k == "time" then return w.time elseif k == "frame" then return w.frame end
+  end })
+  return api
+end
+
+-- -------------------------------------------------------------- drawing ---
+
+function World:font()
+  if not world.pixel_font then
+    world.pixel_font = love.graphics.newFont("assets/fonts/Silkscreen-Regular.ttf", 8, "mono")
+    world.pixel_font:setFilter("nearest", "nearest")
+  end
+  return world.pixel_font
+end
+
+function World:draw_thing(o)
+  local col = palette.resolve(o.color) or palette.colors.white
+  local lg = love.graphics
+  lg.setColor(col[1], col[2], col[3], (col[4] or 1) * self.draw_alpha)
+  local sw, sh = o.w * o.scale, o.h * o.scale
+  lg.push()
+  lg.translate(o.x, o.y)
+  if o.angle ~= 0 then lg.rotate(math.rad(o.angle)) end
+  if o.shape == "circle" then
+    lg.circle("fill", 0, 0, math.min(sw, sh) / 2, math.max(16, math.floor(sw * 2)))
+  else
+    lg.rectangle("fill", -sw / 2, -sh / 2, sw, sh)
+  end
+  lg.pop()
+end
+
+-- Draws the game at 0,0, at its own size. The caller scales it up.
+function World:draw()
+  local lg = love.graphics
+  local bg = palette.resolve(self.game and self.game.background) or palette.colors.night
+  lg.clear(bg[1], bg[2], bg[3], 1)
+  if not self.game then return end
+  self.drawing = true
+  sandbox.begin(self.time_limit)
+  local ok, err = sandbox.call(self.names, function()
+    local list = {}
+    for i, o in ipairs(self.things) do
+      if o.visible and not o._dead then list[#list + 1] = o end
+      o._order = i
+    end
+    table.sort(list, function(a, b)
+      if a.layer ~= b.layer then return a.layer < b.layer end
+      return a._order < b._order
+    end)
+    local c = self.camera
+    lg.push()
+    lg.translate(-math.floor(c.x + c.ox + 0.5), -math.floor(c.y + c.oy + 0.5))
+    for _, o in ipairs(list) do
+      self.draw_alpha = o.alpha
+      if rawget(o, "draw") then o.draw() else self:draw_thing(o) end
+    end
+    lg.pop()
+    self.draw_alpha = 1
+    call_event(self.game, "draw")
+  end)
+  sandbox.finish()
+  self.drawing = false
+  self.draw_alpha = 1
+  lg.setColor(1, 1, 1, 1)
+  if not ok and not self.error then self:fail(err) end
+end
+
+-- The thing under a point in the game (for the inspector), topmost first.
+function World:thing_at(x, y)
+  local wx, wy = x + self.camera.x, y + self.camera.y
+  local best
+  for _, o in ipairs(self.things) do
+    if o.visible and not o._dead and math.abs(wx - o.x) * 2 <= math.max(o.w, 4) and math.abs(wy - o.y) * 2 <= math.max(o.h, 4) then
+      if not best or o.layer >= best.layer then best = o end
+    end
+  end
+  return best
+end
+
+return world

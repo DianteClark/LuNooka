@@ -4,8 +4,26 @@ A cozy, code-first 2D game maker. Write your game's objects in Lua, give them
 ready-made abilities with `use(...)`, and draw, map, score and share it all in
 one place.
 
-LuNooka is at the very start: the app shell is in place, and the six pages
-(Play, Code, Art, Map, Sound, Share) are on their way.
+LuNooka is young: the Play page and the engine work; the Code, Art, Map,
+Sound and Share pages are on their way.
+
+## How a game works
+
+A game is a set of objects, each one a small Lua file. Inside an object's
+file its own values are plain names (`x`, `vx`, `color`), and these events
+run when they happen: `create()`, `update(dt)`, `draw()`, `hit(other)` and
+`click()`. Ready-made abilities do the common jobs:
+
+```lua
+-- Basket.lua
+use("move", { speed = 150, only = "x" })
+use("stay_on_screen")
+color = "orange"
+```
+
+The `Game` object starts first and holds values everything can use, like
+`game.score`. Every new project starts as a small game, Fruit Drop, to play
+with. Change its code and the running game updates straight away.
 
 ## Download
 

@@ -46,6 +46,20 @@ return {
     equal(love.filesystem.getInfo(project.path(p.slug)), nil, "deleted")
   end,
 
+  new_games_start_with_code = function()
+    local p = make("Test Code")
+    equal(p.data.game.width, 320, "a new game has a size straight away")
+    local src = p:sources()
+    equal(src[1].name, "Game")
+    check(#src >= 2)
+    check(src[1].text:find("function create"), "the starter game is there")
+    local stamp = p:code_stamp()
+    assert(p:write_code("Extra", "-- hi there"))
+    check(p:code_stamp() ~= stamp, "the stamp notices changes")
+    equal(p:object_names()[#p:object_names()], "Extra")
+    cleanup()
+  end,
+
   newer_files_are_refused = function()
     local p = make("Test Future")
     p.data.format = 999
